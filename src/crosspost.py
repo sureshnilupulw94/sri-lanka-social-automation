@@ -1,7 +1,7 @@
-from config import load_settings
-from supabase_db import get_client, content_exists, insert_content
-from x_api import recent_search
-from ai import rewrite
+from .config import load_settings
+from .supabase_db import get_client, content_exists, insert_content
+from .x_api import recent_search
+from .ai import rewrite
 
 
 def main() -> None:
