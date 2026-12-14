@@ -1,8 +1,8 @@
-"""Every run: read the Google News feed, pick the best new AI story, and post it to Threads."""
+"""Every run: read the news feeds, pick the best new AI story, write it in the brief's style, and post it to Threads."""
 
 from .ai import pick_and_write
 from .config import load_settings
-from .news import fetch_feeds
+from .news import direct_link, fetch_feeds
 from .supabase_db import existing_source_ids, get_client, insert_content, recent_titles
 from .threads_api import publish_text
 
@@ -32,11 +32,12 @@ def main() -> None:
         story = candidates[index]
         print(f"Picked: {story['title']} ({story['source']})")
         print(f"Post: {text}")
+        link = direct_link(story)
 
         row = {
             "source_platform": "google_news",
             "source_id": story["id"],
-            "source_text": f"{story['title']}\n{story['link']}",
+            "source_text": f"{story['title']}\n{link}",
             "target_platform": "threads",
             "processed_text": text,
         }
@@ -46,7 +47,7 @@ def main() -> None:
             break
 
         try:
-            result = publish_text(settings.threads_access_token, settings.threads_user_id, text, story["link"])
+            result = publish_text(settings.threads_access_token, settings.threads_user_id, text, link)
         except Exception as error:  # record the failure so the same story is not retried forever
             insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error)[:1000]}})
             raise
@@ -56,7 +57,7 @@ def main() -> None:
             {
                 **row,
                 "status": "posted",
-                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": story["link"]},
+                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link},
             },
         )
         print(f"Published to Threads: {result.get('id')}")
