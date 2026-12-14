@@ -35,7 +35,7 @@ If none of the candidates are worth posting, reply with just: SKIP"""
 
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
-FALLBACK_MODELS_TO_TRY = 4
+FALLBACK_MODELS_TO_TRY = 6
 
 
 def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> str:
@@ -65,9 +65,11 @@ def _chat_once(api_key: str, model: str, user_prompt: str, max_tokens: int) -> s
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.7,
-        "max_tokens": max_tokens,
+        # Room for "thinking" models, which use tokens on reasoning before the answer.
+        "max_tokens": max(max_tokens, 1500),
+        "reasoning": {"effort": "low", "exclude": True},
     }
-    response = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=60)
+    response = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=90)
     if not response.ok:
         raise RuntimeError(f"OpenRouter error {response.status_code}: {response.text[:300]}")
     data = response.json()
@@ -92,15 +94,21 @@ def _free_fallbacks(current: str) -> list[str]:
     for m in models:
         pricing = m.get("pricing") or {}
         modality = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+        params = m.get("supported_parameters") or []
         if (
             m.get("id", "").endswith(":free")
             and m["id"] != current
             and str(pricing.get("prompt", "1")) in ("0", "0.0")
             and str(pricing.get("completion", "1")) in ("0", "0.0")
-            and "text" in modality
+            and modality == ["text"]
+            and "toolcall" not in m["id"]
+            and (not params or "max_tokens" in params)
         ):
             free.append(m)
-    free.sort(key=lambda m: m.get("context_length") or 0, reverse=True)
+    # Plain chat models first (they answer directly), then reasoning models; bigger context first.
+    free.sort(
+        key=lambda m: ("reasoning" in (m.get("supported_parameters") or []), -(m.get("context_length") or 0))
+    )
     return [m["id"] for m in free[:FALLBACK_MODELS_TO_TRY]]
 
 
