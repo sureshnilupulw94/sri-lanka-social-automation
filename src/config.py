@@ -8,7 +8,7 @@ DEFAULT_NEWS_FEED_URL = (
 )
 # Backups, used together with the main feed so a single blocked feed doesn't stop a run.
 BACKUP_FEED_URLS = [
-    "https://www.bing.com/news/search?q=%22artificial+intelligence%22+OR+OpenAI+OR+Anthropic&format=rss",
+    "https://www.bing.com/news/search?q=%22artificial+intelligence%22&format=rss",
     "https://techcrunch.com/category/artificial-intelligence/feed/",
 ]
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
