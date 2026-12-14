@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from supabase import create_client, Client
 
 
@@ -39,3 +41,18 @@ def insert_content(db: Client, item: dict) -> None:
 
 def insert_engagement(db: Client, item: dict) -> None:
     db.table("engagement_items").insert(item).execute()
+
+
+def get_secret(db: Client, key: str) -> tuple[str, datetime] | None:
+    result = db.table("app_secrets").select("value, updated_at").eq("key", key).limit(1).execute()
+    if not result.data:
+        return None
+    row = result.data[0]
+    updated = datetime.fromisoformat(row["updated_at"].replace("Z", "+00:00"))
+    return row["value"], updated
+
+
+def set_secret(db: Client, key: str, value: str) -> None:
+    db.table("app_secrets").upsert(
+        {"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()}
+    ).execute()
