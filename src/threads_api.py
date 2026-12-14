@@ -16,6 +16,17 @@ def get_me(access_token: str) -> dict:
     return response.json()
 
 
+def refresh_token(access_token: str) -> str:
+    """Swap a long-lived token (at least a day old) for a fresh 60-day one."""
+    response = requests.get(
+        "https://graph.threads.net/refresh_access_token",
+        params={"grant_type": "th_refresh_token", "access_token": access_token},
+        timeout=30,
+    )
+    _raise(response)
+    return response.json()["access_token"]
+
+
 def publish_text(access_token: str, user_id: str, text: str, link: str | None = None) -> dict:
     """Create a text post (with an optional link preview card) and publish it."""
     text = fit_text(text)
