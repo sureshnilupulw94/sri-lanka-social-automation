@@ -1,37 +1,70 @@
+"""Every run: read the Google News feed, pick the best new AI story, and post it to Threads."""
+
+from .ai import pick_and_write
 from .config import load_settings
-from .supabase_db import get_client, content_exists, insert_content
-from .x_api import recent_search
-from .ai import rewrite
+from .news import fetch_feed
+from .supabase_db import existing_source_ids, get_client, insert_content, recent_titles
+from .threads_api import publish_text
+
+CANDIDATES_PER_RUN = 15
 
 
 def main() -> None:
     settings = load_settings()
     db = get_client(settings.supabase_url, settings.supabase_service_role_key)
-    posts = recent_search(settings.x_bearer_token, settings.x_search_query, settings.max_posts_per_run * 5)
-    processed = 0
 
-    for post in posts:
-        if processed >= settings.max_posts_per_run:
+    stories = fetch_feed(settings.news_feed_url)
+    print(f"Feed returned {len(stories)} stories.")
+    seen = existing_source_ids(db, [s["id"] for s in stories])
+    fresh = [s for s in stories if s["id"] not in seen]
+    print(f"{len(fresh)} not posted before.")
+
+    posted = 0
+    recent = recent_titles(db)
+    while posted < settings.max_posts_per_run and fresh:
+        candidates = fresh[:CANDIDATES_PER_RUN]
+        choice = pick_and_write(settings.openrouter_api_key, settings.openrouter_model, candidates, recent)
+        if choice is None:
+            print("Nothing worth posting this run (model chose SKIP).")
             break
-        source_id = post["id"]
-        if content_exists(db, source_id):
-            continue
 
-        original = post.get("text", "")
-        rewritten = rewrite(settings.openrouter_api_key, settings.openrouter_model, original, "Threads and X")
+        index, text = choice
+        story = candidates[index]
+        print(f"Picked: {story['title']} ({story['source']})")
+        print(f"Post: {text}")
+
         row = {
-            "source_platform": "x",
-            "source_id": source_id,
-            "source_text": original,
+            "source_platform": "google_news",
+            "source_id": story["id"],
+            "source_text": f"{story['title']}\n{story['link']}",
             "target_platform": "threads",
-            "processed_text": rewritten,
-            "status": "review" if settings.automation_mode == "REVIEW" else "new",
+            "processed_text": text,
         }
-        insert_content(db, row)
-        print(f"REVIEW CANDIDATE {source_id}: {rewritten}")
-        processed += 1
 
-    print(f"Processed {processed} candidate(s) in {settings.automation_mode} mode.")
+        if settings.dry_run:
+            print("DRY RUN: not publishing and not saving.")
+            break
+
+        try:
+            result = publish_text(settings.threads_access_token, settings.threads_user_id, text, story["link"])
+        except Exception as error:  # record the failure so the same story is not retried forever
+            insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error)[:1000]}})
+            raise
+
+        insert_content(
+            db,
+            {
+                **row,
+                "status": "posted",
+                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": story["link"]},
+            },
+        )
+        print(f"Published to Threads: {result.get('id')}")
+        posted += 1
+        recent.insert(0, story["title"])
+        fresh = [s for s in fresh if s["id"] != story["id"]]
+
+    print(f"Done. Posted {posted} item(s).")
 
 
 if __name__ == "__main__":
