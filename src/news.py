@@ -1,8 +1,9 @@
 import time
 import xml.etree.ElementTree as ET
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote_plus, urlparse
 
 import requests
 
@@ -125,3 +126,29 @@ def _clean_channel_name(title: str) -> str:
 
 def _sort_key(story: dict) -> float:
     return story["published_at"].timestamp() if story["published_at"] else 0
+
+
+def direct_link(story: dict) -> str:
+    """Swap a Google News redirect for the publisher's own URL, so Threads can show the article photo.
+
+    Google News links go through news.google.com, which Threads can't preview. We look the
+    headline up on Bing News (whose feed carries the real publisher URL) and use the best match.
+    Falls back to the original link if nothing matches closely.
+    """
+    link = story["link"]
+    if "news.google.com" not in link:
+        return link
+    try:
+        url = f"https://www.bing.com/news/search?q={quote_plus(story['title'])}&format=rss"
+        best, best_score = None, 0.0
+        for item in parse_feed(_get(url)):
+            score = SequenceMatcher(None, item["title"].lower(), story["title"].lower()).ratio()
+            if score > best_score and "bing.com" not in item["link"]:
+                best, best_score = item, score
+        if best and best_score >= 0.75:
+            print(f"Direct link found ({best_score:.2f}): {best['link'][:90]}")
+            return best["link"]
+        print("No close direct-link match; keeping the Google News link.")
+    except Exception as error:
+        print(f"Direct link lookup failed ({error}); keeping the Google News link.")
+    return link
