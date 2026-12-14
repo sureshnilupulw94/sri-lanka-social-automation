@@ -6,6 +6,11 @@ DEFAULT_NEWS_FEED_URL = (
     "q=%22artificial+intelligence%22+OR+%22AI+agents%22+OR+OpenAI+OR+Anthropic+OR+Gemini+when:2h"
     "&hl=en-US&gl=US&ceid=US:en"
 )
+# Backups, used together with the main feed so a single blocked feed doesn't stop a run.
+BACKUP_FEED_URLS = [
+    "https://www.bing.com/news/search?q=%22artificial+intelligence%22+OR+OpenAI+OR+Anthropic&format=rss",
+    "https://techcrunch.com/category/artificial-intelligence/feed/",
+]
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 
 
@@ -25,7 +30,7 @@ class Settings:
     threads_user_id: str
     openrouter_api_key: str
     openrouter_model: str
-    news_feed_url: str
+    news_feed_urls: list[str]
     max_posts_per_run: int
     dry_run: bool
 
@@ -42,7 +47,9 @@ def load_settings() -> Settings:
         threads_user_id=env("THREADS_USER_ID", required=True),
         openrouter_api_key=env("OPENROUTER_API_KEY", required=True),
         openrouter_model=env("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL),
-        news_feed_url=env("NEWS_FEED_URL", DEFAULT_NEWS_FEED_URL),
+        # NEWS_FEED_URL may hold one feed or several separated by commas or new lines.
+        news_feed_urls=[u for u in env("NEWS_FEED_URL", DEFAULT_NEWS_FEED_URL).replace(",", "\n").split() if u]
+        + BACKUP_FEED_URLS,
         # Safety cap: never more than 3 posts in one run, whatever the secret says.
         max_posts_per_run=max(1, min(max_posts, 3)),
         dry_run=env("DRY_RUN", "false").lower() in ("1", "true", "yes"),
