@@ -10,6 +10,29 @@ def content_exists(db: Client, source_id: str) -> bool:
     return bool(result.data)
 
 
+def existing_source_ids(db: Client, source_ids: list[str]) -> set[str]:
+    found: set[str] = set()
+    # Google News IDs are long, so check in small batches to keep request URLs short.
+    for start in range(0, len(source_ids), 10):
+        batch = source_ids[start : start + 10]
+        result = db.table("content_items").select("source_id").in_("source_id", batch).execute()
+        found.update(row["source_id"] for row in result.data or [])
+    return found
+
+
+def recent_titles(db: Client, limit: int = 15) -> list[str]:
+    result = (
+        db.table("content_items")
+        .select("source_text")
+        .eq("source_platform", "google_news")
+        .eq("status", "posted")
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return [(row.get("source_text") or "").split("\n")[0] for row in result.data or []]
+
+
 def insert_content(db: Client, item: dict) -> None:
     db.table("content_items").insert(item).execute()
 
