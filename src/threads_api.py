@@ -18,7 +18,7 @@ def get_me(access_token: str) -> dict:
 
 def publish_text(access_token: str, user_id: str, text: str, link: str | None = None) -> dict:
     """Create a text post (with an optional link preview card) and publish it."""
-    text = text.strip()[:MAX_TEXT]
+    text = fit_text(text)
     params = {"media_type": "TEXT", "text": text, "access_token": access_token}
     if link:
         params["link_attachment"] = link
@@ -44,3 +44,22 @@ def publish_text(access_token: str, user_id: str, text: str, link: str | None = 
 def _raise(response: requests.Response) -> None:
     if not response.ok:
         raise RuntimeError(f"Threads API error {response.status_code}: {response.text[:500]}")
+
+
+def fit_text(text: str, limit: int = MAX_TEXT) -> str:
+    """Trim to Threads' limit without cutting mid-sentence, keeping the final 'via' credit line."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    lines = text.splitlines()
+    credit = lines[-1] if lines and lines[-1].lower().startswith("via ") else ""
+    body = "\n".join(lines[:-1]) if credit else text
+    room = limit - (len(credit) + 1 if credit else 0)
+    cut = body[:room]
+    for mark in ("\n", ". ", "! ", "? "):
+        pos = cut.rfind(mark)
+        if pos > room // 2:
+            cut = cut[: pos + (1 if mark != "\n" else 0)]
+            break
+    cut = cut.rstrip()
+    return f"{cut}\n{credit}" if credit else cut
