@@ -2,7 +2,7 @@
 
 from .ai import pick_and_write
 from .config import load_settings
-from .news import fetch_feed
+from .news import fetch_feeds
 from .supabase_db import existing_source_ids, get_client, insert_content, recent_titles
 from .threads_api import publish_text
 
@@ -13,8 +13,8 @@ def main() -> None:
     settings = load_settings()
     db = get_client(settings.supabase_url, settings.supabase_service_role_key)
 
-    stories = fetch_feed(settings.news_feed_url)
-    print(f"Feed returned {len(stories)} stories.")
+    stories = fetch_feeds(settings.news_feed_urls)
+    print(f"Feeds returned {len(stories)} fresh stories.")
     seen = existing_source_ids(db, [s["id"] for s in stories])
     fresh = [s for s in stories if s["id"] not in seen]
     print(f"{len(fresh)} not posted before.")
