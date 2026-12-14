@@ -1,44 +1,127 @@
+import time
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; threads-news-bot/1.0)"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8",
+}
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def fetch_feeds(urls: list[str], max_age_hours: int = 12, limit: int = 40) -> list[dict]:
+    """Read every feed, skip ones that fail, and return fresh stories newest first.
+
+    Feeds are tried independently, so if Google News rate-limits GitHub's servers
+    the backup feeds still supply stories.
+    """
+    stories: list[dict] = []
+    working = 0
+    for url in urls:
+        try:
+            items = parse_feed(_get(url))
+            working += 1
+            print(f"Feed OK ({len(items)} stories): {url[:80]}")
+            stories.extend(items)
+        except Exception as error:
+            print(f"Feed skipped ({error}): {url[:80]}")
+    if not working:
+        raise RuntimeError("All news feeds failed this run.")
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+    fresh, seen_titles, seen_links = [], set(), set()
+    for story in sorted(stories, key=_sort_key, reverse=True):
+        title_key = story["title"].lower().strip()
+        if title_key in seen_titles or story["link"] in seen_links:
+            continue
+        if story["published_at"] and story["published_at"] < cutoff:
+            continue
+        seen_titles.add(title_key)
+        seen_links.add(story["link"])
+        fresh.append(story)
+    return fresh[:limit]
 
 
 def fetch_feed(url: str, limit: int = 40) -> list[dict]:
-    """Read a Google News RSS feed and return the newest stories first."""
-    response = requests.get(url, headers=HEADERS, timeout=30)
-    response.raise_for_status()
-    return parse_feed(response.content, limit)
+    return fetch_feeds([url], limit=limit)
 
 
-def parse_feed(xml_bytes: bytes, limit: int = 40) -> list[dict]:
+def _get(url: str) -> bytes:
+    last_error = None
+    for wait in (0, 5, 15):
+        if wait:
+            time.sleep(wait)
+        try:
+            response = requests.get(url, headers=HEADERS, timeout=30)
+        except requests.RequestException as error:
+            last_error = error
+            continue
+        if response.status_code in RETRY_STATUS:
+            last_error = f"HTTP {response.status_code}"
+            continue
+        response.raise_for_status()
+        return response.content
+    raise RuntimeError(str(last_error))
+
+
+def parse_feed(xml_bytes: bytes) -> list[dict]:
     root = ET.fromstring(xml_bytes)
+    channel_name = _clean_channel_name(root.findtext("./channel/title") or "")
     items = []
     for item in root.iter("item"):
         title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        guid = (item.findtext("guid") or link).strip()
-        source = (item.findtext("source") or "").strip()
-        published = item.findtext("pubDate") or ""
-        if not title or not guid:
+        link = _real_link((item.findtext("link") or "").strip())
+        guid = (item.findtext("guid") or "").strip()
+        source = (item.findtext("source") or _namespaced_text(item, "Source") or channel_name).strip()
+        if not title or not link:
             continue
+        if not source or "bing" in source.lower() or "google news" in source.lower():
+            source = urlparse(link).netloc.removeprefix("www.")
         # Google appends " - Publisher" to every headline; strip it for cleaner prompts.
         if source and title.endswith(f" - {source}"):
             title = title[: -len(f" - {source}")].strip()
         try:
-            published_at = parsedate_to_datetime(published)
+            published_at = parsedate_to_datetime(item.findtext("pubDate") or "")
+            if published_at.tzinfo is None:
+                published_at = published_at.replace(tzinfo=timezone.utc)
         except (TypeError, ValueError):
             published_at = None
         items.append(
             {
-                "id": guid,
+                "id": guid if guid and "news.google.com" in link else link,
                 "title": title,
                 "link": link,
                 "source": source,
                 "published_at": published_at,
             }
         )
-    items.sort(key=lambda i: i["published_at"].timestamp() if i["published_at"] else 0, reverse=True)
-    return items[:limit]
+    return items
+
+
+def _real_link(link: str) -> str:
+    # Bing wraps links in a click tracker; the publisher URL is in the "url" parameter.
+    if "bing.com/news/apiclick" in link:
+        target = parse_qs(urlparse(link).query).get("url")
+        if target:
+            return target[0]
+    return link
+
+
+def _namespaced_text(item: ET.Element, local_name: str) -> str:
+    for child in item:
+        if child.tag.split("}")[-1] == local_name and child.text:
+            return child.text
+    return ""
+
+
+def _clean_channel_name(title: str) -> str:
+    # "AI News & Artificial Intelligence | TechCrunch" -> "TechCrunch"
+    return title.split("|")[-1].strip() if "|" in title else title.strip()
+
+
+def _sort_key(story: dict) -> float:
+    return story["published_at"].timestamp() if story["published_at"] else 0
