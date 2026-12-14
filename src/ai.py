@@ -123,6 +123,22 @@ def _free_fallbacks(current: str) -> list[str]:
     return [m["id"] for m in free[:FALLBACK_MODELS_TO_TRY]]
 
 
+def free_requests_left(api_key: str) -> int | None:
+    """How many free-model requests OpenRouter still allows today (None if unknown)."""
+    try:
+        response = requests.get(
+            "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {api_key}"}, timeout=30
+        )
+        response.raise_for_status()
+        body = response.json()
+        info = (body.get("data") or body).get("free_model_daily_requests") or {}
+        remaining = info.get("remaining")
+        return int(remaining) if remaining is not None else None
+    except Exception as error:
+        print(f"Could not check OpenRouter quota: {error}")
+        return None
+
+
 def rewrite(api_key: str, model: str, text: str, target: str) -> str:
     return chat(api_key, model, f"Rewrite this for {target}. Keep it concise.\n\n{text}")
 
