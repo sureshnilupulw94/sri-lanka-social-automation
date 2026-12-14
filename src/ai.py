@@ -1,4 +1,6 @@
+import random
 import re
+from pathlib import Path
 
 import requests
 
@@ -11,25 +13,29 @@ For a reply, answer questions directly and sound human, not corporate.
 Skip spam, harassment, politics, sexual content, unsafe requests, or anything uncertain.
 Return only the requested text or SKIP."""
 
-PICK_PROMPT = """You run a Threads account that shares the most interesting AI news.
+BRIEF_PATH = Path(__file__).resolve().parent.parent / "brief.md"
 
-Candidate stories (newest first):
+PICK_PROMPT = """You run the Threads account described in the brief below.
+
+=== BRIEF ===
+{brief}
+=== END BRIEF ===
+
+Candidate AI news stories (newest first):
 {candidates}
 
 Already posted recently (do NOT pick another story about the same news):
 {recent}
 
-Choose the ONE candidate that is most newsworthy and interesting for people who follow AI.
-Skip clickbait, ads, press-release fluff, stock tips, politics, and anything not really about AI.
-Then write a Threads post about it:
-- In your own words, 1-3 short sentences, under 400 characters.
-- Say why it matters or add a quick take. Only use facts from the headline.
-- Casual, human tone. No hashtags, no emojis at the start, no links (the link is attached separately).
-- End with "(via {{source}})" using the story's source name.
+Step 1: choose the ONE candidate most worth posting for people who follow AI, following the brief.
+Skip clickbait, ads, press-release fluff, stock tips, politics and anything not really about AI.
+Step 2: write the post using this format from the brief: {post_format}
+Follow every hard rule in the brief. Keep it under 450 characters. End with: via {{source of the story you picked}}
 
 Reply in exactly this format:
 PICK: <number>
-POST: <the post text>
+POST:
+<the post text, line breaks allowed>
 
 If none of the candidates are worth posting, reply with just: SKIP"""
 
@@ -121,11 +127,34 @@ def rewrite(api_key: str, model: str, text: str, target: str) -> str:
     return chat(api_key, model, f"Rewrite this for {target}. Keep it concise.\n\n{text}")
 
 
+def load_brief() -> str:
+    try:
+        return BRIEF_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return "Casual, curious AI-news account. Only use facts from the headline. No hashtags."
+
+
+def pick_format(brief: str) -> str:
+    """Choose one bullet from the brief's '## Post formats' section at random."""
+    formats, inside = [], False
+    for line in brief.splitlines():
+        if line.startswith("## "):
+            inside = line.lower().startswith("## post formats")
+            continue
+        if inside and line.lstrip().startswith("- "):
+            formats.append(line.strip()[2:])
+    return random.choice(formats) if formats else "a short hook, what happened, and your take."
+
+
 def pick_and_write(api_key: str, model: str, candidates: list[dict], recent_titles: list[str]) -> tuple[int, str] | None:
     """Ask the model to choose the best story and draft the post. Returns (index, text) or None to skip."""
+    brief = load_brief()
+    post_format = pick_format(brief)
+    print(f"Format this run: {post_format.split(':')[0]}")
     listing = "\n".join(f"{n}. {c['title']} ({c['source']})" for n, c in enumerate(candidates, 1))
     recent = "\n".join(f"- {t}" for t in recent_titles) or "- (nothing yet)"
-    answer = chat(api_key, model, PICK_PROMPT.format(candidates=listing, recent=recent), max_tokens=350)
+    prompt = PICK_PROMPT.format(brief=brief, candidates=listing, recent=recent, post_format=post_format)
+    answer = chat(api_key, model, prompt, max_tokens=500)
     return parse_pick(answer, len(candidates))
 
 
@@ -138,6 +167,7 @@ def parse_pick(answer: str, count: int) -> tuple[int, str] | None:
         return None
     index = int(pick.group(1)) - 1
     text = post.group(1).strip().strip('"').strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
     if not (0 <= index < count) or len(text) < 20:
         return None
     return index, text
