@@ -34,7 +34,26 @@ POST: <the post text>
 If none of the candidates are worth posting, reply with just: SKIP"""
 
 
+OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+FALLBACK_MODELS_TO_TRY = 4
+
+
 def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> str:
+    """Call the chosen model; if it is busy or gone, fall back to other free models."""
+    errors = []
+    for candidate in [model] + _free_fallbacks(model):
+        try:
+            text = _chat_once(api_key, candidate, user_prompt, max_tokens)
+            if candidate != model:
+                print(f"Used fallback model: {candidate}")
+            return text
+        except RuntimeError as error:
+            errors.append(f"{candidate}: {str(error)[:200]}")
+            print(f"Model failed, trying another: {candidate}")
+    raise RuntimeError("All AI models failed:\n" + "\n".join(errors))
+
+
+def _chat_once(api_key: str, model: str, user_prompt: str, max_tokens: int) -> str:
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -50,8 +69,39 @@ def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> s
     }
     response = requests.post(OPENROUTER_URL, headers=headers, json=payload, timeout=60)
     if not response.ok:
-        raise RuntimeError(f"OpenRouter error {response.status_code}: {response.text[:500]}")
-    return (response.json()["choices"][0]["message"]["content"] or "").strip()
+        raise RuntimeError(f"OpenRouter error {response.status_code}: {response.text[:300]}")
+    data = response.json()
+    if not data.get("choices"):
+        raise RuntimeError(f"OpenRouter returned no answer: {str(data)[:300]}")
+    text = (data["choices"][0]["message"].get("content") or "").strip()
+    if not text:
+        raise RuntimeError("OpenRouter returned an empty answer")
+    return text
+
+
+def _free_fallbacks(current: str) -> list[str]:
+    """Ask OpenRouter which free text models exist right now, largest context first."""
+    try:
+        response = requests.get(OPENROUTER_MODELS_URL, timeout=30)
+        response.raise_for_status()
+        models = response.json().get("data", [])
+    except Exception as error:
+        print(f"Could not list fallback models: {error}")
+        return []
+    free = []
+    for m in models:
+        pricing = m.get("pricing") or {}
+        modality = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+        if (
+            m.get("id", "").endswith(":free")
+            and m["id"] != current
+            and str(pricing.get("prompt", "1")) in ("0", "0.0")
+            and str(pricing.get("completion", "1")) in ("0", "0.0")
+            and "text" in modality
+        ):
+            free.append(m)
+    free.sort(key=lambda m: m.get("context_length") or 0, reverse=True)
+    return [m["id"] for m in free[:FALLBACK_MODELS_TO_TRY]]
 
 
 def rewrite(api_key: str, model: str, text: str, target: str) -> str:
