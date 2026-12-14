@@ -36,12 +36,17 @@ If none of the candidates are worth posting, reply with just: SKIP"""
 
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 FALLBACK_MODELS_TO_TRY = 6
+FREE_ROUTER = "openrouter/free"  # OpenRouter picks whichever free model is available
 
 
 def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> str:
     """Call the chosen model; if it is busy or gone, fall back to other free models."""
     errors = []
-    for candidate in [model] + _free_fallbacks(model):
+    # Failed calls count toward OpenRouter's daily free quota, so keep the chain short:
+    # your chosen model, then OpenRouter's own free-model router, then two more free models.
+    chain = [model] + [m for m in [FREE_ROUTER] if m != model]
+    chain += [m for m in _free_fallbacks(model) if m not in chain][:2]
+    for candidate in chain:
         try:
             text = _chat_once(api_key, candidate, user_prompt, max_tokens)
             if candidate != model:
