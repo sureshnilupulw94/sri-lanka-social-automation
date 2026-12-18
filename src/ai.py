@@ -30,7 +30,8 @@ Already posted recently (do NOT pick another story about the same news):
 Step 1: choose the ONE candidate most worth posting for people who follow AI, following the brief.
 Skip clickbait, ads, press-release fluff, stock tips, politics and anything not really about AI.
 Step 2: write the post using this format from the brief: {post_format}
-Follow every hard rule in the brief. Keep it under 450 characters. End with: via {{source of the story you picked}}
+Follow the brief's "Shape of every post": two short paragraphs separated by a blank line, then {follow_rule}the credit line.
+Follow every hard rule in the brief. Keep the whole post under 480 characters. End with: via {{source of the story you picked}}
 
 Reply in exactly this format:
 PICK: <number>
@@ -162,15 +163,30 @@ def pick_format(brief: str) -> str:
     return random.choice(formats) if formats else "a short hook, what happened, and your take."
 
 
-def pick_and_write(api_key: str, model: str, candidates: list[dict], recent_titles: list[str]) -> tuple[int, str] | None:
+FOLLOW_RULE = (
+    "THIS POST HAS A PHOTO, so add the follow line described in the brief "
+    "(one creative line inviting people to follow @suresh4rl, tied to this story), then "
+)
+NO_FOLLOW_RULE = "(this post has no photo, so NO follow line) "
+
+
+def pick_and_write(
+    api_key: str, model: str, candidates: list[dict], recent_titles: list[str], follow_hook: bool = False
+) -> tuple[int, str] | None:
     """Ask the model to choose the best story and draft the post. Returns (index, text) or None to skip."""
     brief = load_brief()
     post_format = pick_format(brief)
-    print(f"Format this run: {post_format.split(':')[0]}")
+    print(f"Format this run: {post_format.split(':')[0]} | follow line: {'yes' if follow_hook else 'no'}")
     listing = "\n".join(f"{n}. {c['title']} ({c['source']})" for n, c in enumerate(candidates, 1))
     recent = "\n".join(f"- {t}" for t in recent_titles) or "- (nothing yet)"
-    prompt = PICK_PROMPT.format(brief=brief, candidates=listing, recent=recent, post_format=post_format)
-    answer = chat(api_key, model, prompt, max_tokens=500)
+    prompt = PICK_PROMPT.format(
+        brief=brief,
+        candidates=listing,
+        recent=recent,
+        post_format=post_format,
+        follow_rule=FOLLOW_RULE if follow_hook else NO_FOLLOW_RULE,
+    )
+    answer = chat(api_key, model, prompt, max_tokens=600)
     return parse_pick(answer, len(candidates))
 
 
