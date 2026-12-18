@@ -3,11 +3,12 @@
 from .ai import free_requests_left, pick_and_write
 from .config import load_settings
 from .news import direct_link, fetch_feeds
-from .supabase_db import existing_source_ids, get_client, insert_content, recent_titles
+from .supabase_db import existing_source_ids, get_client, insert_content, posted_count, recent_titles
 from .threads_api import publish_text
 from .token_store import current_threads_token
 
 CANDIDATES_PER_RUN = 15
+MIN_DIRECT_CANDIDATES = 3  # need at least this many photo-ready stories to use the photo round
 MIN_FREE_REQUESTS = 3  # skip the run rather than burn the last free AI requests on failures
 
 
@@ -28,6 +29,17 @@ def main() -> None:
     seen = existing_source_ids(db, [s["id"] for s in stories])
     fresh = [s for s in stories if s["id"] not in seen]
     print(f"{len(fresh)} not posted before.")
+
+    # Every other post, only consider stories that already have the publisher's own link
+    # (Bing, TechCrunch...), so the Threads preview card shows the article's photo.
+    photo_round = posted_count(db) % 2 == 0
+    if photo_round:
+        direct = [s for s in fresh if "news.google.com" not in s["link"]]
+        if len(direct) >= MIN_DIRECT_CANDIDATES:
+            fresh = direct
+            print(f"Photo round: choosing from {len(direct)} stories with direct publisher links.")
+        else:
+            print("Photo round, but too few direct-link stories; using all stories.")
 
     posted = 0
     recent = recent_titles(db)
