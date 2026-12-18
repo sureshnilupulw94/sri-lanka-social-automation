@@ -20,9 +20,8 @@ I'm Suresh. I find useful, fascinating corners of AI and tech: building things, 
 - Two short paragraphs with a blank line between them.
 - Paragraph 1: the news, told through the chosen format below (2-3 sentences).
 - Paragraph 2: your take. Why it matters, who it affects, or what happens next (1-2 sentences).
-- Then the follow line, but only when the bot says this post has a photo (see below).
 - Last line, on its own: `via <Source>`
-- Whole post under 480 characters, including the follow line and the credit.
+- Whole post under 420 characters, including the credit. (The bot adds your follow line on photo posts, so leave room.)
 
 ## Hard rules
 
@@ -45,7 +44,7 @@ The bot picks one of these at random for each post so the feed doesn't feel repe
 
 ## Follow line (only on posts with a photo)
 
-On posts the bot marks as having a photo, add one short line inviting people to follow @suresh4rl, just before the credit line.
+Every run, the AI also writes one short line inviting people to follow @suresh4rl. The bot adds it just above the credit line only on posts that show the article photo; text-only posts never get it.
 
 - Make it creative and tied to this post's topic or joke, never a generic "follow for more".
 - One line, under 70 characters, confident not needy. Mention @suresh4rl.
@@ -59,7 +58,7 @@ Example follow lines (style only):
 
 ## Example posts (made-up news, only to show the style; never copy them)
 
-Plot twist example (with a photo):
+Plot twist example (how it finally looks on a photo post, after the bot adds the follow line):
 A new study says AI agents can now book your flights, hotels and dinner in one go. Plot twist: they still can't pick a seat that isn't next to the toilet.
 
 Jokes aside, end-to-end task handling is the bit that actually saves people hours. Travel sites should be nervous.
