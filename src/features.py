@@ -1,0 +1,315 @@
+"""Feature-posts bot: one AI tool or how-to per run, as a hook card (image) or an animated card video.
+
+Runs at :15 and :45 past the hour (the news bot uses :00 and :30), 11 times a day, mostly at the
+audience's peak hours. Writes with Google AI (GEMINI_API_KEY); falls back to OpenRouter only when
+plenty of the news bot's free OpenRouter requests are left.
+"""
+
+import json
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import ai
+from .card import draw_card
+from .config import env
+from .dedupe import drop_repeats
+from .llm import gemini_chat
+from .storage import clean_old, upload
+from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_posts
+from .threads_api import publish_media, publish_text
+from .token_store import stored_threads_token
+from .tools_sources import details, gather
+
+BOT = "features"
+PLATFORM = "ai_tools"
+BRIEF = Path(__file__).resolve().parent.parent / "brief_tools.md"
+VIDEO_HOURS_UTC = {4, 23}  # 9:45am and 4:45am Sri Lanka time: Tue/Wed morning peak and the US evening
+OPENROUTER_RESERVE = 20  # leave at least this many free OpenRouter requests for the news bot
+DEFAULT_FOLLOW = "Follow @suresh4rl for a new AI tool every day."
+BANNED = re.compile(r"\b(breaking|game[- ]?changer|revolutionary|99% of|like and repost|like & repost|repost this|comment ['\"]?\w+['\"]? below|drop ['\"]?\w+['\"]? in the)\b", re.I)
+
+PICK_PROMPT = """You choose AI tools for the Threads account described in this brief:
+=== BRIEF ===
+{brief}
+=== END BRIEF ===
+
+Candidate tools found today (name - description [source, popularity]):
+{candidates}
+
+Recently featured (don't pick these or near-copies):
+{recent}
+
+Choose the 3 candidates most worth featuring for this audience, best first, following the brief's
+"What makes a good pick". Reply with JSON only: {{"picks": [n1, n2, n3]}}
+If none is good enough, reply {{"picks": []}}"""
+
+WRITE_PROMPT = """You write a Threads post and its card for the account described in this brief:
+=== BRIEF ===
+{brief}
+=== END BRIEF ===
+
+Facts about the tool (use ONLY these; never invent numbers, prices, features or claims):
+{facts}
+
+This post will be a {kind}. {question_rule}
+
+Reply with JSON only, no markdown, in exactly this shape:
+{{
+  "hook": "one punchy first line, under 90 characters",
+  "body": "1-2 sentences: what it is and who it helps, under 170 characters",
+  "steps": ["3 short steps or features, each under 45 characters"],
+  "question": "one specific question under 70 characters, or empty",
+  "follow": "a creative line inviting people to follow @suresh4rl, under 60 characters, tied to this tool",
+  "card": {{
+    "headline": "under 48 characters",
+    "accent": "1-3 words from the headline to show in green",
+    "subline": "under 34 characters",
+    "ticks": ["3-4 items, each under 34 characters"],
+    "badge_value": "a real number from the facts, up to 6 characters, or empty",
+    "badge_label": "1-3 words, or empty"
+  }},
+  "script": "{script_rule}"
+}}
+{feedback}"""
+
+
+def main() -> None:
+    url = env("SUPABASE_URL", required=True)
+    db = get_client(url, env("SUPABASE_SERVICE_ROLE_KEY", required=True))
+    try:
+        outcome = run(db, url)
+    except Exception as error:
+        log_run(db, BOT, "error", str(error))
+        raise
+    log_run(db, BOT, outcome)
+
+
+def run(db, supabase_url: str) -> str:
+    dry_run = env("DRY_RUN", "false").lower() in ("1", "true", "yes")
+    kind = env("FEATURE_KIND", "auto").lower()
+    if kind not in ("card", "video"):
+        kind = "video" if datetime.now(timezone.utc).hour in VIDEO_HOURS_UTC else "card"
+    print(f"Post type this run: {kind}{' (dry run)' if dry_run else ''}")
+    brief = BRIEF.read_text(encoding="utf-8")
+
+    found = gather()
+    seen = existing_source_ids(db, [c["id"] for c in found])
+    fresh = [c for c in found if c["id"] not in seen]
+    recent_names = [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, [PLATFORM], hours=24 * 30, limit=200)]
+    fresh = drop_repeats(fresh, recent_names, key="name")
+    print(f"{len(found)} tools found, {len(fresh)} not featured before.")
+    if not fresh:
+        return "nothing_new"
+    shortlist = _shortlist(fresh)
+
+    listing = "\n".join(
+        f"{n}. {c['name']} - {c['description'][:160] or '(no description)'} [{c['source']}, {c['score']}]"
+        for n, c in enumerate(shortlist, 1)
+    )
+    answer = ask(PICK_PROMPT.format(brief=brief, candidates=listing, recent="\n".join(f"- {n}" for n in recent_names[:20]) or "- (none yet)"), 300)
+    if answer is None:
+        return "ai_unavailable"
+    picks = [int(n) - 1 for n in (_json(answer) or {}).get("picks", []) if str(n).isdigit()]
+    picks = [p for p in picks if 0 <= p < len(shortlist)]
+    if not picks:
+        print("The AI found nothing worth featuring this run.")
+        return "nothing_worth_posting"
+
+    for index in picks:
+        tool = shortlist[index]
+        facts = details(tool)
+        if len(facts) < 250:
+            print(f"Too little information about {tool['name']}; trying the next pick.")
+            continue
+        print(f"Picked: {tool['name']} ({tool['source']}) {tool['url']}")
+        written = write_post(brief, facts, kind)
+        if written is None:
+            print("Could not write a post that passes the checks; trying the next pick.")
+            continue
+        return publish(db, supabase_url, tool, written, kind, dry_run)
+    return "nothing_posted"
+
+
+def _shortlist(items: list[dict], per_source: int = 8, total: int = 25) -> list[dict]:
+    """Best few from each source, so one busy source can't crowd out the rest."""
+    by_source: dict[str, list[dict]] = {}
+    for item in items:
+        by_source.setdefault(item["source"], []).append(item)
+    picked = []
+    for group in by_source.values():
+        picked += sorted(group, key=lambda c: c["score"], reverse=True)[:per_source]
+    return picked[:total]
+
+
+def ask(prompt: str, max_tokens: int) -> str | None:
+    """Google AI first; OpenRouter only when the news bot keeps enough of its free requests."""
+    gemini_key, or_key = env("GEMINI_API_KEY"), env("OPENROUTER_API_KEY")
+    if gemini_key:
+        try:
+            return gemini_chat(gemini_key, ai.SYSTEM, prompt, max(max_tokens, 1500))
+        except RuntimeError as error:
+            print(str(error)[:600])
+    else:
+        print("No GEMINI_API_KEY secret yet; using OpenRouter if enough free requests are left.")
+    if or_key:
+        left = ai.free_requests_left(or_key)
+        if left is None or left > OPENROUTER_RESERVE:
+            model = env("OPENROUTER_MODEL", "google/gemma-4-31b-it:free")
+            for candidate in (model, ai.FREE_ROUTER):
+                try:
+                    return ai._chat_once(or_key, candidate, prompt, max_tokens)
+                except RuntimeError as error:
+                    print(f"OpenRouter {candidate} failed: {str(error)[:200]}")
+        else:
+            print(f"Only {left} OpenRouter requests left; keeping them for the news bot.")
+    return None
+
+
+def write_post(brief: str, facts: str, kind: str) -> dict | None:
+    import random
+
+    question_rule = (
+        "Include a question." if random.random() < 0.5 else "Leave the question empty this time."
+    )
+    script_rule = (
+        "45-60 word voice script as described in the brief" if kind == "video" else "empty string"
+    )
+    feedback = ""
+    for attempt in range(2):
+        answer = ask(
+            WRITE_PROMPT.format(
+                brief=brief, facts=facts[:6000], kind="card image post" if kind == "card" else "short video post",
+                question_rule=question_rule, script_rule=script_rule, feedback=feedback,
+            ),
+            1500,
+        )
+        if answer is None:
+            return None
+        data = _json(answer)
+        problems = check(data, facts, kind)
+        if not problems:
+            return data
+        print(f"Draft {attempt + 1} failed checks: {'; '.join(problems)}")
+        feedback = "Your previous answer had these problems, fix them: " + "; ".join(problems)
+    return None
+
+
+def check(data: dict | None, facts: str, kind: str) -> list[str]:
+    if not isinstance(data, dict):
+        return ["answer was not valid JSON"]
+    problems = []
+    card = data.get("card") if isinstance(data.get("card"), dict) else {}
+    if not data.get("hook") or not data.get("body"):
+        problems.append("hook and body are required")
+    if not isinstance(data.get("steps"), list) or len(data.get("steps") or []) < 2:
+        problems.append("give 3 steps")
+    if not card.get("headline") or not isinstance(card.get("ticks"), list) or len(card.get("ticks") or []) < 3:
+        problems.append("card needs a headline and 3-4 ticks")
+    if len(card.get("headline") or "") > 60:
+        problems.append("card headline too long")
+    if kind == "video" and len((data.get("script") or "").split()) < 30:
+        problems.append("voice script too short")
+    everything = " ".join(
+        [data.get("hook", ""), data.get("body", ""), " ".join(map(str, data.get("steps") or [])), data.get("question", ""),
+         card.get("headline", ""), card.get("subline", ""), " ".join(map(str, card.get("ticks") or [])),
+         card.get("badge_value", ""), data.get("script", "")]
+    )
+    if BANNED.search(everything):
+        problems.append(f"banned phrase: {BANNED.search(everything).group(0)}")
+    fact_numbers = set(re.findall(r"\d+(?:[.,]\d+)?", facts.replace(",", "")))
+    for number in re.findall(r"\d+(?:[.,]\d+)?", everything.replace(",", "")):
+        if number not in fact_numbers and number not in {"1", "2", "3", "4", "5"}:
+            problems.append(f"the number {number} is not in the facts")
+            break
+    return problems
+
+
+def compose_text(data: dict, url: str) -> str:
+    steps = "\n".join(f"✅ {str(s).strip().lstrip('✅').strip()}" for s in (data.get("steps") or [])[:3])
+    parts = [data["hook"].strip(), data["body"].strip(), steps]
+    if (data.get("question") or "").strip():
+        parts.append(data["question"].strip())
+    follow = (data.get("follow") or "").strip()
+    if "@suresh4rl" not in follow.lower() or len(follow) > 90:
+        follow = DEFAULT_FOLLOW
+    return "\n\n".join(parts) + f"\n\n{follow}\n🔗 {url}"
+
+
+def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool) -> str:
+    card = dict(data["card"])
+    card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar="FOLLOW @suresh4rl FOR DAILY AI TOOLS")
+    text = compose_text(data, tool["url"])
+    print(f"Post text:\n{text}\n")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    slug = re.sub(r"[^a-z0-9]+", "-", tool["name"].lower()).strip("-")[:40]
+    folder = "dryrun" if dry_run else ("videos" if kind == "video" else "cards")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if kind == "video":
+            from .video import render_video
+
+            path = os.path.join(tmp, "post.mp4")
+            seconds = render_video(card, data["script"], path)
+            print(f"Video built: {seconds:.1f}s")
+            media_url = upload(db, supabase_url, f"{folder}/{stamp}-{slug}.mp4", Path(path).read_bytes(), "video/mp4")
+        else:
+            path = os.path.join(tmp, "card.png")
+            draw_card(card).save(path)
+            media_url = upload(db, supabase_url, f"{folder}/{stamp}-{slug}.png", Path(path).read_bytes(), "image/png")
+    print(f"Media: {media_url}")
+    if kind == "video":
+        print(f"Voice script: {data.get('script')}")
+
+    if dry_run:
+        print("DRY RUN: not publishing and not saving.")
+        return "dry_run"
+
+    token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
+    user_id = env("THREADS_USER_ID", required=True)
+    row = {
+        "source_platform": PLATFORM,
+        "source_id": tool["id"],
+        "source_text": f"{tool['name']}\n{tool['url']}",
+        "target_platform": "threads",
+        "processed_text": text,
+    }
+    try:
+        result = publish_media(
+            token, user_id, text,
+            image_url=None if kind == "video" else media_url,
+            video_url=media_url if kind == "video" else None,
+            made_with_ai=kind == "video",  # AI voice
+        )
+    except Exception as error:
+        print(f"Media post failed ({str(error)[:300]}); posting as a text post with the link instead.")
+        try:
+            result = publish_text(token, user_id, text, tool["url"])
+            kind = "text_fallback"
+        except Exception as error2:
+            insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error2)[:1000]}})
+            raise
+    insert_content(
+        db,
+        {**row, "status": "posted", "buffer_result": {"threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"]}},
+    )
+    print(f"Published to Threads: {result.get('id')} ({kind})")
+    clean_old(db)
+    return f"posted_{kind}"
+
+
+def _json(text: str) -> dict | None:
+    text = re.sub(r"^\x60{3}(?:json)?|\x60{3}$", "", text.strip(), flags=re.MULTILINE).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        return json.loads(text[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+
+
+if __name__ == "__main__":
+    main()
