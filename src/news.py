@@ -14,7 +14,7 @@ HEADERS = {
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
-def fetch_feeds(urls: list[str], max_age_hours: int = 12, limit: int = 40) -> list[dict]:
+def fetch_feeds(urls: list[str], max_age_hours: int = 12, limit: int = 120) -> list[dict]:
     """Read every feed, skip ones that fail, and return fresh stories newest first.
 
     Feeds are tried independently, so if Google News rate-limits GitHub's servers
