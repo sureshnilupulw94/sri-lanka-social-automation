@@ -144,7 +144,100 @@ def product_hunt() -> list[dict]:
     return items
 
 
-SOURCES = [hacker_news, hugging_face_spaces, github_new_repos, product_hunt]
+def _directory(home: str, source: str, limit: int = 12) -> list[dict]:
+    """AI tool directories (Future Tools, Here's My AI): the tools on their homepage, with each
+    tool's own description and website taken from its page's structured data."""
+    from .extra_news import _clean_link, json_ld
+
+    page = _get(home).text
+    slugs = []
+    for slug in re.findall(r'href="(?:https?://[^/"]+)?(/tools/[a-z0-9-]+)"', page):
+        if slug not in slugs:
+            slugs.append(slug)
+    origin = re.match(r"https?://[^/]+", home).group(0)
+    items = []
+    for rank, slug in enumerate(slugs[:limit]):
+        try:
+            data = next(
+                (o for o in json_ld(_get(origin + slug).text) if "SoftwareApplication" in str(o.get("@type"))), None
+            )
+        except Exception as error:
+            print(f"{source}: could not read {slug} ({str(error)[:80]})")
+            continue
+        if not data or not data.get("name"):
+            continue
+        site = _clean_link(str(data.get("url") or origin + slug))
+        items.append(
+            {
+                "id": f"tool:{site.lower().rstrip('/').split('//')[-1]}",
+                "name": str(data["name"]),
+                "url": site,
+                "description": str(data.get("description") or "")[:400],
+                "source": source,
+                "score": limit - rank,  # higher on the homepage = more popular
+            }
+        )
+    return items
+
+
+def future_tools() -> list[dict]:
+    return _directory("https://www.futuretools.io/", "Future Tools")
+
+
+def heres_my_ai() -> list[dict]:
+    return _directory("https://heresmyai.com/", "Here's My AI")
+
+
+def github_trending() -> list[dict]:
+    """Today's trending repositories on GitHub that are about AI."""
+    page = _get("https://github.com/trending", params={"since": "daily"}).text
+    items = []
+    for block in re.findall(r'<article class="Box-row">(.*?)</article>', page, re.DOTALL):
+        repo = re.search(r'<h2[^>]*>.*?href="/([^"/]+/[^"/]+)"', block, re.DOTALL)
+        if not repo:
+            continue
+        desc = re.search(r"<p[^>]*>(.*?)</p>", block, re.DOTALL)
+        description = _strip_html(desc.group(1)) if desc else ""
+        today = re.search(r"([\d,]+)\s+stars today", block)
+        name = repo.group(1)
+        if not AI_WORDS.search(f"{name} {description}"):
+            continue
+        items.append(
+            {
+                "id": f"gh:{name.lower()}",
+                "name": name,
+                "url": f"https://github.com/{name}",
+                "description": description[:400],
+                "source": "GitHub Trending",
+                "score": int(today.group(1).replace(",", "")) if today else 0,
+                "readme": f"https://raw.githubusercontent.com/{name}/HEAD/README.md",
+            }
+        )
+    return items
+
+
+def tldr_launches() -> list[dict]:
+    """New AI products and tools from today's TLDR AI issue (its news items are left to the news bot)."""
+    from .extra_news import tldr_ai
+
+    items = []
+    for story in tldr_ai():
+        text = f"{story['title']} {story.get('summary', '')}"
+        if re.search(r"\b(launch|launched|releases?d?|introduc|open[- ]source|now available|try|app|tool|agent)\w*", text, re.I):
+            items.append(
+                {
+                    "id": f"tldr:{story['link'].lower()}",
+                    "name": story["title"],
+                    "url": story["link"],
+                    "description": story.get("summary", "")[:400],
+                    "source": "TLDR AI",
+                    "score": 0,
+                }
+            )
+    return items
+
+
+SOURCES = [future_tools, heres_my_ai, github_trending, hugging_face_spaces, tldr_launches, hacker_news, github_new_repos, product_hunt]
 
 
 def gather() -> list[dict]:
