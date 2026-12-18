@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from supabase import create_client, Client
 
@@ -57,12 +57,53 @@ def set_secret(db: Client, key: str, value: str) -> None:
         {"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()}
     ).execute()
 
+
 def posted_count(db: Client) -> int:
     result = (
         db.table("content_items")
         .select("id", count="exact")
+        .eq("source_platform", "google_news")
         .eq("status", "posted")
         .limit(1)
         .execute()
     )
     return result.count or 0
+
+
+def recent_posts(db: Client, platforms: list[str], hours: int = 72, limit: int = 80) -> list[dict]:
+    """Posted rows from the last few days (title line + time), for duplicate checks."""
+    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    result = (
+        db.table("content_items")
+        .select("source_text, created_at, source_platform")
+        .in_("source_platform", platforms)
+        .eq("status", "posted")
+        .gte("created_at", since)
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return result.data or []
+
+
+def last_posted_at(db: Client, platform: str) -> datetime | None:
+    result = (
+        db.table("content_items")
+        .select("created_at")
+        .eq("source_platform", platform)
+        .eq("status", "posted")
+        .order("created_at", desc=True)
+        .limit(1)
+        .execute()
+    )
+    if not result.data:
+        return None
+    return datetime.fromisoformat(result.data[0]["created_at"].replace("Z", "+00:00"))
+
+
+def log_run(db: Client, bot: str, outcome: str, detail: str = "") -> None:
+    """One row per run in bot_runs, so quiet failures show up. Never breaks a run."""
+    try:
+        db.table("bot_runs").insert({"bot": bot, "outcome": outcome, "detail": detail[:1000]}).execute()
+    except Exception as error:
+        print(f"Could not log the run: {str(error)[:200]}")
