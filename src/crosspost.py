@@ -33,10 +33,12 @@ def main() -> None:
     # Every other post, only consider stories that already have the publisher's own link
     # (Bing, TechCrunch...), so the Threads preview card shows the article's photo.
     photo_round = posted_count(db) % 2 == 0
+    has_photo = False  # true when every candidate comes with the publisher's own link (and photo)
     if photo_round:
         direct = [s for s in fresh if "news.google.com" not in s["link"]]
         if len(direct) >= MIN_DIRECT_CANDIDATES:
             fresh = direct
+            has_photo = True
             print(f"Photo round: choosing from {len(direct)} stories with direct publisher links.")
         else:
             print("Photo round, but too few direct-link stories; using all stories.")
@@ -45,7 +47,9 @@ def main() -> None:
     recent = recent_titles(db)
     while posted < settings.max_posts_per_run and fresh:
         candidates = fresh[:CANDIDATES_PER_RUN]
-        choice = pick_and_write(settings.openrouter_api_key, settings.openrouter_model, candidates, recent)
+        choice = pick_and_write(
+            settings.openrouter_api_key, settings.openrouter_model, candidates, recent, follow_hook=has_photo
+        )
         if choice is None:
             print("Nothing worth posting this run (model chose SKIP).")
             break
