@@ -4,6 +4,7 @@ import requests
 
 THREADS_BASE = "https://graph.threads.net/v1.0"
 MAX_TEXT = 500
+TOPIC_TAG = "AI"  # puts posts in front of the AI Threads community
 
 
 def get_me(access_token: str) -> dict:
@@ -27,16 +28,77 @@ def refresh_token(access_token: str) -> str:
     return response.json()["access_token"]
 
 
-def publish_text(access_token: str, user_id: str, text: str, link: str | None = None) -> dict:
+def publish_text(
+    access_token: str, user_id: str, text: str, link: str | None = None, topic_tag: str | None = TOPIC_TAG
+) -> dict:
     """Create a text post (with an optional link preview card) and publish it."""
-    text = fit_text(text)
-    params = {"media_type": "TEXT", "text": text, "access_token": access_token}
+    params = {"media_type": "TEXT", "text": fit_text(text), "access_token": access_token}
     if link:
         params["link_attachment"] = link
-    container = requests.post(f"{THREADS_BASE}/{user_id}/threads", params=params, timeout=30)
-    _raise(container)
-    creation_id = container.json()["id"]
+    creation_id = _create_container(user_id, params, topic_tag)
+    return _publish(access_token, user_id, creation_id)
 
+
+def publish_media(
+    access_token: str,
+    user_id: str,
+    text: str,
+    image_url: str | None = None,
+    video_url: str | None = None,
+    topic_tag: str | None = TOPIC_TAG,
+    made_with_ai: bool = False,
+) -> dict:
+    """Publish an image or video post. Videos are processed by Threads first, so wait for them."""
+    params = {"text": fit_text(text), "access_token": access_token}
+    if video_url:
+        params.update(media_type="VIDEO", video_url=video_url)
+    else:
+        params.update(media_type="IMAGE", image_url=image_url)
+    if made_with_ai:
+        params["is_made_with_ai"] = "true"
+    creation_id = _create_container(user_id, params, topic_tag)
+    _wait_until_ready(access_token, creation_id, timeout=600 if video_url else 120)
+    return _publish(access_token, user_id, creation_id)
+
+
+def _create_container(user_id: str, params: dict, topic_tag: str | None) -> str:
+    if topic_tag:
+        response = requests.post(
+            f"{THREADS_BASE}/{user_id}/threads", params={**params, "topic_tag": topic_tag}, timeout=60
+        )
+        if response.ok:
+            return response.json()["id"]
+        print(f"Post with topic tag refused, retrying without it: {response.text[:200]}")
+    response = requests.post(f"{THREADS_BASE}/{user_id}/threads", params=params, timeout=60)
+    if not response.ok and "is_made_with_ai" in params:
+        print(f"Post with AI label refused, retrying without it: {response.text[:200]}")
+        params = {k: v for k, v in params.items() if k != "is_made_with_ai"}
+        response = requests.post(f"{THREADS_BASE}/{user_id}/threads", params=params, timeout=60)
+    _raise(response)
+    return response.json()["id"]
+
+
+def _wait_until_ready(access_token: str, creation_id: str, timeout: int) -> None:
+    deadline = time.time() + timeout
+    status = ""
+    while time.time() < deadline:
+        response = requests.get(
+            f"{THREADS_BASE}/{creation_id}",
+            params={"fields": "status,error_message", "access_token": access_token},
+            timeout=30,
+        )
+        if response.ok:
+            body = response.json()
+            status = body.get("status", "")
+            if status == "FINISHED":
+                return
+            if status in ("ERROR", "EXPIRED"):
+                raise RuntimeError(f"Threads could not process the media: {body.get('error_message', status)}")
+        time.sleep(5)
+    raise RuntimeError(f"Threads media still not ready after {timeout}s (status {status or 'unknown'})")
+
+
+def _publish(access_token: str, user_id: str, creation_id: str) -> dict:
     # Meta advises a short pause before publishing a freshly created container.
     last = None
     for wait in (3, 10, 20):
@@ -58,20 +120,22 @@ def _raise(response: requests.Response) -> None:
 
 
 def fit_text(text: str, limit: int = MAX_TEXT) -> str:
-    """Trim to Threads' limit without cutting mid-sentence, keeping the credit and follow lines."""
+    """Trim to Threads' limit without cutting mid-sentence, keeping the credit, link and follow lines."""
     text = text.strip()
     if len(text) <= limit:
         return text
     lines = text.splitlines()
     tail = []
-    # Keep the final 'via' credit line, and the follow line just above it if there is one.
-    if lines and lines[-1].lower().startswith("via "):
+    # Keep the final 'via' credit (or link) line, and the follow line just above it if there is one.
+    if lines and (lines[-1].lower().startswith("via ") or "http" in lines[-1]):
         tail.insert(0, lines.pop())
+        while lines and not lines[-1].strip():
+            lines.pop()
         if lines and "@suresh4rl" in lines[-1].lower() and len(lines[-1]) <= 120:
             tail.insert(0, lines.pop())
     credit = "\n".join(tail)
     body = "\n".join(lines).rstrip() if credit else text
-    room = limit - (len(credit) + 1 if credit else 0)
+    room = limit - (len(credit) + 2 if credit else 0)
     cut = body[:room]
     for mark in ("\n", ". ", "! ", "? "):
         pos = cut.rfind(mark)
@@ -79,4 +143,4 @@ def fit_text(text: str, limit: int = MAX_TEXT) -> str:
             cut = cut[: pos + (1 if mark != "\n" else 0)]
             break
     cut = cut.rstrip()
-    return f"{cut}\n{credit}" if credit else cut
+    return f"{cut}\n\n{credit}" if credit else cut
