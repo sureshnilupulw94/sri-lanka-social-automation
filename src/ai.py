@@ -4,6 +4,8 @@ from pathlib import Path
 
 import requests
 
+from .llm import gemini_chat
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 SYSTEM = """You write short, natural social-media text.
@@ -31,6 +33,7 @@ Step 1: choose the ONE candidate most worth posting for people who follow AI, fo
 Skip clickbait, ads, press-release fluff, stock tips, politics and anything not really about AI.
 Step 2: write the post using this format from the brief: {post_format}
 Follow the brief's "Shape of every post": two short paragraphs separated by a blank line, then the credit line.
+{question_rule}
 Follow every hard rule in the brief. Keep the post under 420 characters. End with: via {{source of the story you picked}}
 Do NOT put a follow line inside the post.
 Step 3: separately, write ONE follow line as described in the brief (creative, tied to this story, mentions @suresh4rl, under 70 characters). The bot adds it only when the post shows a photo.
@@ -49,13 +52,28 @@ FALLBACK_MODELS_TO_TRY = 6
 FREE_ROUTER = "openrouter/free"  # OpenRouter picks whichever free model is available
 
 
-def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> str:
-    """Call the chosen model; if it is busy or gone, fall back to other free models."""
+def chat(
+    api_key: str,
+    model: str,
+    user_prompt: str,
+    max_tokens: int = 300,
+    gemini_key: str = "",
+    use_openrouter: bool = True,
+) -> str:
+    """Call the chosen model; if it is busy or gone, fall back to other free models.
+
+    With a Google AI key (GEMINI_API_KEY), Google's free Gemma models are the last fallback,
+    so a busy OpenRouter no longer means a missed post.
+    """
     errors = []
-    # Failed calls count toward OpenRouter's daily free quota, so keep the chain short:
-    # your chosen model, then OpenRouter's own free-model router, then two more free models.
-    chain = [model] + [m for m in [FREE_ROUTER] if m != model]
-    chain += [m for m in _free_fallbacks(model) if m not in chain][:2]
+    chain: list[str] = []
+    if use_openrouter and api_key:
+        # Failed calls count toward OpenRouter's daily free quota, so keep the chain short:
+        # your chosen model, then OpenRouter's own free-model router, then (only without a
+        # Google key) two more free models.
+        chain = [model] + [m for m in [FREE_ROUTER] if m != model]
+        if not gemini_key:
+            chain += [m for m in _free_fallbacks(model) if m not in chain][:2]
     for candidate in chain:
         try:
             text = _chat_once(api_key, candidate, user_prompt, max_tokens)
@@ -65,6 +83,12 @@ def chat(api_key: str, model: str, user_prompt: str, max_tokens: int = 300) -> s
         except RuntimeError as error:
             errors.append(f"{candidate}: {str(error)[:200]}")
             print(f"Model failed, trying another: {candidate}")
+    if gemini_key:
+        try:
+            print("Trying Google AI (free Gemma models)...")
+            return gemini_chat(gemini_key, SYSTEM, user_prompt, max(max_tokens, 1200))
+        except RuntimeError as error:
+            errors.append(str(error)[:400])
     raise RuntimeError("All AI models failed:\n" + "\n".join(errors))
 
 
@@ -167,7 +191,12 @@ def pick_format(brief: str) -> str:
 
 
 def pick_and_write(
-    api_key: str, model: str, candidates: list[dict], recent_titles: list[str]
+    api_key: str,
+    model: str,
+    candidates: list[dict],
+    recent_titles: list[str],
+    gemini_key: str = "",
+    use_openrouter: bool = True,
 ) -> tuple[int, str, str] | None:
     """Ask the model to choose a story, draft the post and a follow line. Returns (index, post, follow) or None."""
     brief = load_brief()
@@ -175,8 +204,16 @@ def pick_and_write(
     print(f"Format this run: {post_format.split(':')[0]}")
     listing = "\n".join(f"{n}. {c['title']} ({c['source']})" for n, c in enumerate(candidates, 1))
     recent = "\n".join(f"- {t}" for t in recent_titles) or "- (nothing yet)"
-    prompt = PICK_PROMPT.format(brief=brief, candidates=listing, recent=recent, post_format=post_format)
-    answer = chat(api_key, model, prompt, max_tokens=600)
+    # About half the posts end paragraph 2 with a question, because replies are the weakest number.
+    question_rule = (
+        "End paragraph 2 with one short, specific question readers can answer in a few words."
+        if random.random() < 0.5
+        else "Do not end with a question this time."
+    )
+    prompt = PICK_PROMPT.format(
+        brief=brief, candidates=listing, recent=recent, post_format=post_format, question_rule=question_rule
+    )
+    answer = chat(api_key, model, prompt, max_tokens=600, gemini_key=gemini_key, use_openrouter=use_openrouter)
     return parse_pick(answer, len(candidates))
 
 
