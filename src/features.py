@@ -28,6 +28,12 @@ PLATFORM = "ai_tools"
 BRIEF = Path(__file__).resolve().parent.parent / "brief_tools.md"
 VIDEO_HOURS_UTC = {4, 23}  # 9:45am and 4:45am Sri Lanka time: Tue/Wed morning peak and the US evening
 OPENROUTER_RESERVE = 20  # leave at least this many free OpenRouter requests for the news bot
+# Tools whose main uses shouldn't be promoted from this account (copyright, consent, scams).
+RISKY = re.compile(
+    r"\b(watermark|face[- ]?swap|deep[- ]?fake|undress|nudif|clothes remov|captcha solv|keygen|"
+    r"scrap(e|er|ing) (linkedin|instagram|profiles|emails)|ai detector bypass|humaniz(e|er) .*detect)",
+    re.I,
+)
 DEFAULT_FOLLOW = "Follow @suresh4rl for a new AI tool every day."
 BANNED = re.compile(r"\b(breaking|game[- ]?changer|revolutionary|99% of|like and repost|like & repost|repost this|comment ['\"]?\w+['\"]? below|drop ['\"]?\w+['\"]? in the)\b", re.I)
 
@@ -123,6 +129,9 @@ def run(db, supabase_url: str) -> str:
     for index in picks:
         tool = shortlist[index]
         facts = details(tool)
+        if RISKY.search(facts[:4000]):
+            print(f"Skipping {tool['name']}: its features include things this account shouldn't promote.")
+            continue
         if len(facts) < 250:
             print(f"Too little information about {tool['name']}; trying the next pick.")
             continue
