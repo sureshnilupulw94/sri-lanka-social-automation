@@ -16,6 +16,8 @@ They want tools that save time at work, cost little or nothing, and can be tried
 - Free, freemium or open source is best. Say so if it needs a paid plan, sign-up, or a strong computer.
 - Skip: crypto and trading bots, adult or dating tools, anything that scrapes people, vague "platforms",
   pure research papers, and tools you can't explain in one sentence.
+- Also skip tools mainly for removing watermarks, face swaps or deepfakes, undressing images, beating AI
+  detectors, or scraping people's profiles. Never list those uses as a feature, even for a good tool.
 
 ## Voice
 
@@ -37,7 +39,7 @@ They want tools that save time at work, cost little or nothing, and can be tried
 - Headline: under 48 characters, the hook in a few words. Pick 1-3 words for the green accent.
 - Sub-line: under 34 characters (e.g. "Free, runs in your browser").
 - Ticks: 3-4, each under 34 characters, concrete.
-- Badge: only a real number from the facts (stars, minutes, languages, price "$0"), up to 6 characters, with a 1-3 word label. Leave empty if there's no real number.
+- Badge: only a real number from the facts (stars, minutes, languages, price "$0"), never a version number, up to 6 characters, with a 1-3 word label. Leave empty if there's no real number.
 
 ## Voice script (videos only)
 
