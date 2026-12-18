@@ -32,6 +32,13 @@ def fetch_feeds(
             stories.extend(items)
         except Exception as error:
             print(f"Feed skipped ({error}): {url[:80]}")
+    # Sites without a usable feed (TLDR AI, Future Tools news, Daily Zaps, The Batch), read from their pages.
+    from .extra_news import gather_extra
+
+    extra = gather_extra()
+    if extra:
+        working += 1
+        stories.extend(extra)
     if not working:
         raise RuntimeError("All news feeds failed this run.")
 
