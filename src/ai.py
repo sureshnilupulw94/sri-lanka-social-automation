@@ -30,13 +30,16 @@ Already posted recently (do NOT pick another story about the same news):
 Step 1: choose the ONE candidate most worth posting for people who follow AI, following the brief.
 Skip clickbait, ads, press-release fluff, stock tips, politics and anything not really about AI.
 Step 2: write the post using this format from the brief: {post_format}
-Follow the brief's "Shape of every post": two short paragraphs separated by a blank line, then {follow_rule}the credit line.
-Follow every hard rule in the brief. Keep the whole post under 480 characters. End with: via {{source of the story you picked}}
+Follow the brief's "Shape of every post": two short paragraphs separated by a blank line, then the credit line.
+Follow every hard rule in the brief. Keep the post under 420 characters. End with: via {{source of the story you picked}}
+Do NOT put a follow line inside the post.
+Step 3: separately, write ONE follow line as described in the brief (creative, tied to this story, mentions @suresh4rl, under 70 characters). The bot adds it only when the post shows a photo.
 
 Reply in exactly this format:
 PICK: <number>
 POST:
 <the post text, line breaks allowed>
+FOLLOW: <the follow line>
 
 If none of the candidates are worth posting, reply with just: SKIP"""
 
@@ -163,43 +166,34 @@ def pick_format(brief: str) -> str:
     return random.choice(formats) if formats else "a short hook, what happened, and your take."
 
 
-FOLLOW_RULE = (
-    "THIS POST HAS A PHOTO, so add the follow line described in the brief "
-    "(one creative line inviting people to follow @suresh4rl, tied to this story), then "
-)
-NO_FOLLOW_RULE = "(this post has no photo, so NO follow line) "
-
-
 def pick_and_write(
-    api_key: str, model: str, candidates: list[dict], recent_titles: list[str], follow_hook: bool = False
-) -> tuple[int, str] | None:
-    """Ask the model to choose the best story and draft the post. Returns (index, text) or None to skip."""
+    api_key: str, model: str, candidates: list[dict], recent_titles: list[str]
+) -> tuple[int, str, str] | None:
+    """Ask the model to choose a story, draft the post and a follow line. Returns (index, post, follow) or None."""
     brief = load_brief()
     post_format = pick_format(brief)
-    print(f"Format this run: {post_format.split(':')[0]} | follow line: {'yes' if follow_hook else 'no'}")
+    print(f"Format this run: {post_format.split(':')[0]}")
     listing = "\n".join(f"{n}. {c['title']} ({c['source']})" for n, c in enumerate(candidates, 1))
     recent = "\n".join(f"- {t}" for t in recent_titles) or "- (nothing yet)"
-    prompt = PICK_PROMPT.format(
-        brief=brief,
-        candidates=listing,
-        recent=recent,
-        post_format=post_format,
-        follow_rule=FOLLOW_RULE if follow_hook else NO_FOLLOW_RULE,
-    )
+    prompt = PICK_PROMPT.format(brief=brief, candidates=listing, recent=recent, post_format=post_format)
     answer = chat(api_key, model, prompt, max_tokens=600)
     return parse_pick(answer, len(candidates))
 
 
-def parse_pick(answer: str, count: int) -> tuple[int, str] | None:
+def parse_pick(answer: str, count: int) -> tuple[int, str, str] | None:
     if not answer or answer.strip().upper().startswith("SKIP"):
         return None
     pick = re.search(r"PICK:\s*(\d+)", answer, re.IGNORECASE)
-    post = re.search(r"POST:\s*(.+)", answer, re.IGNORECASE | re.DOTALL)
+    post = re.search(r"POST:\s*(.+?)(?:\n\s*FOLLOW:|\Z)", answer, re.IGNORECASE | re.DOTALL)
+    follow = re.search(r"FOLLOW:\s*(.+)", answer, re.IGNORECASE)
     if not pick or not post:
         return None
     index = int(pick.group(1)) - 1
     text = post.group(1).strip().strip('"').strip()
     text = re.sub(r"\n{3,}", "\n\n", text)
+    follow_line = follow.group(1).strip().strip('"').strip() if follow else ""
+    if "@suresh4rl" not in follow_line.lower() or len(follow_line) > 100:
+        follow_line = ""
     if not (0 <= index < count) or len(text) < 20:
         return None
-    return index, text
+    return index, text, follow_line
