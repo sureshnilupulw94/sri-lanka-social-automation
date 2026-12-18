@@ -14,7 +14,9 @@ HEADERS = {
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
-def fetch_feeds(urls: list[str], max_age_hours: int = 12, limit: int = 120) -> list[dict]:
+def fetch_feeds(
+    urls: list[str], max_age_hours: int = 12, limit: int = 120, direct_max_age_hours: int = 36
+) -> list[dict]:
     """Read every feed, skip ones that fail, and return fresh stories newest first.
 
     Feeds are tried independently, so if Google News rate-limits GitHub's servers
@@ -33,13 +35,18 @@ def fetch_feeds(urls: list[str], max_age_hours: int = 12, limit: int = 120) -> l
     if not working:
         raise RuntimeError("All news feeds failed this run.")
 
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=max_age_hours)
+    # Stories with the publisher's own link (Bing, TechCrunch) come with a photo and update less
+    # often than Google News, so they may be a bit older and still count as fresh.
+    direct_cutoff = now - timedelta(hours=direct_max_age_hours)
     fresh, seen_titles, seen_links = [], set(), set()
     for story in sorted(stories, key=_sort_key, reverse=True):
         title_key = story["title"].lower().strip()
         if title_key in seen_titles or story["link"] in seen_links:
             continue
-        if story["published_at"] and story["published_at"] < cutoff:
+        limit_time = cutoff if "news.google.com" in story["link"] else direct_cutoff
+        if story["published_at"] and story["published_at"] < limit_time:
             continue
         seen_titles.add(title_key)
         seen_links.add(story["link"])
