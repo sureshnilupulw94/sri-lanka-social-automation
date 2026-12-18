@@ -243,6 +243,9 @@ def compose_text(data: dict, url: str) -> str:
 def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool) -> str:
     card = dict(data["card"])
     card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar="FOLLOW @suresh4rl FOR DAILY AI TOOLS")
+    # A version number ("0.3.0") isn't a meaningful stat for a badge, so leave the badge out.
+    if re.fullmatch(r"v?\d+(?:\.\d+){2,}", str(card.get("badge_value") or "").strip()):
+        card["badge_value"] = ""
     text = compose_text(data, tool["url"])
     print(f"Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
