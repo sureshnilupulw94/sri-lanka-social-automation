@@ -41,3 +41,9 @@ def current_threads_token(db, github_token: str) -> str:
         except Exception as error:
             print(f"Threads token: renewal failed, using the current one ({str(error)[:200]})")
     return token
+
+
+def stored_threads_token(db, github_token: str) -> str:
+    """Read-only version for the feature-posts bot: the news bot alone renews the token."""
+    stored = get_secret(db, TOKEN_KEY)
+    return stored[0] if stored else github_token
