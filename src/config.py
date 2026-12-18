@@ -10,6 +10,9 @@ DEFAULT_NEWS_FEED_URL = (
 BACKUP_FEED_URLS = [
     "https://www.bing.com/news/search?q=%22artificial+intelligence%22&format=rss",
     "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "https://www.techmeme.com/feed.xml",  # all tech; the AI picker skips non-AI stories
+    "https://www.latent.space/feed",
+    "https://huggingface.co/blog/feed.xml",
 ]
 DEFAULT_OPENROUTER_MODEL = "google/gemma-4-31b-it:free"
 
