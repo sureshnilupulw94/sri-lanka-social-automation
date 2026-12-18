@@ -56,3 +56,13 @@ def set_secret(db: Client, key: str, value: str) -> None:
     db.table("app_secrets").upsert(
         {"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()}
     ).execute()
+
+def posted_count(db: Client) -> int:
+    result = (
+        db.table("content_items")
+        .select("id", count="exact")
+        .eq("status", "posted")
+        .limit(1)
+        .execute()
+    )
+    return result.count or 0
