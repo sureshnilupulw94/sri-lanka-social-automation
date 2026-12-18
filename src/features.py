@@ -98,7 +98,9 @@ def run(db, supabase_url: str) -> str:
     found = gather()
     seen = existing_source_ids(db, [c["id"] for c in found])
     fresh = [c for c in found if c["id"] not in seen]
+    # Skip tools already featured in the last 30 days, and stories the news bot posted this week.
     recent_names = [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, [PLATFORM], hours=24 * 30, limit=200)]
+    recent_names += [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, ["google_news"], hours=24 * 7, limit=200)]
     fresh = drop_repeats(fresh, recent_names, key="name")
     print(f"{len(found)} tools found, {len(fresh)} not featured before.")
     if not fresh:
@@ -133,7 +135,7 @@ def run(db, supabase_url: str) -> str:
     return "nothing_posted"
 
 
-def _shortlist(items: list[dict], per_source: int = 8, total: int = 25) -> list[dict]:
+def _shortlist(items: list[dict], per_source: int = 5, total: int = 36) -> list[dict]:
     """Best few from each source, so one busy source can't crowd out the rest."""
     by_source: dict[str, list[dict]] = {}
     for item in items:
