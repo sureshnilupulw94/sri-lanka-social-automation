@@ -58,13 +58,19 @@ def _raise(response: requests.Response) -> None:
 
 
 def fit_text(text: str, limit: int = MAX_TEXT) -> str:
-    """Trim to Threads' limit without cutting mid-sentence, keeping the final 'via' credit line."""
+    """Trim to Threads' limit without cutting mid-sentence, keeping the credit and follow lines."""
     text = text.strip()
     if len(text) <= limit:
         return text
     lines = text.splitlines()
-    credit = lines[-1] if lines and lines[-1].lower().startswith("via ") else ""
-    body = "\n".join(lines[:-1]) if credit else text
+    tail = []
+    # Keep the final 'via' credit line, and the follow line just above it if there is one.
+    if lines and lines[-1].lower().startswith("via "):
+        tail.insert(0, lines.pop())
+        if lines and "@suresh4rl" in lines[-1].lower() and len(lines[-1]) <= 120:
+            tail.insert(0, lines.pop())
+    credit = "\n".join(tail)
+    body = "\n".join(lines).rstrip() if credit else text
     room = limit - (len(credit) + 1 if credit else 0)
     cut = body[:room]
     for mark in ("\n", ". ", "! ", "? "):
