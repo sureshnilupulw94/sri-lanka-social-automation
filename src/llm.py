@@ -76,5 +76,6 @@ def gemini_chat(api_key: str, system: str, prompt: str, max_tokens: int = 1200) 
                 return text
             except Exception as error:
                 errors.append(f"{model}: {str(error)[:200]}")
+                print(f"Google AI {model} failed, trying the next model: {str(error)[:200]}")
                 break
     raise RuntimeError("Google AI failed:\n" + "\n".join(errors))
