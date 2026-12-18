@@ -30,6 +30,7 @@ class Settings:
     threads_user_id: str
     openrouter_api_key: str
     openrouter_model: str
+    gemini_api_key: str
     news_feed_urls: list[str]
     max_posts_per_run: int
     dry_run: bool
@@ -45,8 +46,9 @@ def load_settings() -> Settings:
         supabase_service_role_key=env("SUPABASE_SERVICE_ROLE_KEY", required=True),
         threads_access_token=env("THREADS_ACCESS_TOKEN", required=True),
         threads_user_id=env("THREADS_USER_ID", required=True),
-        openrouter_api_key=env("OPENROUTER_API_KEY", required=True),
+        openrouter_api_key=env("OPENROUTER_API_KEY"),
         openrouter_model=env("OPENROUTER_MODEL", DEFAULT_OPENROUTER_MODEL),
+        gemini_api_key=env("GEMINI_API_KEY"),
         # NEWS_FEED_URL may hold one feed or several separated by commas or new lines.
         news_feed_urls=[u for u in env("NEWS_FEED_URL", DEFAULT_NEWS_FEED_URL).replace(",", "\n").split() if u]
         + BACKUP_FEED_URLS,
