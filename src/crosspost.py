@@ -33,12 +33,10 @@ def main() -> None:
     # Every other post, only consider stories that already have the publisher's own link
     # (Bing, TechCrunch...), so the Threads preview card shows the article's photo.
     photo_round = posted_count(db) % 2 == 0
-    has_photo = False  # true when every candidate comes with the publisher's own link (and photo)
     if photo_round:
         direct = [s for s in fresh if "news.google.com" not in s["link"]]
         if len(direct) >= MIN_DIRECT_CANDIDATES:
             fresh = direct
-            has_photo = True
             print(f"Photo round: choosing from {len(direct)} stories with direct publisher links.")
         else:
             print("Photo round, but too few direct-link stories; using all stories.")
@@ -47,18 +45,20 @@ def main() -> None:
     recent = recent_titles(db)
     while posted < settings.max_posts_per_run and fresh:
         candidates = fresh[:CANDIDATES_PER_RUN]
-        choice = pick_and_write(
-            settings.openrouter_api_key, settings.openrouter_model, candidates, recent, follow_hook=has_photo
-        )
+        choice = pick_and_write(settings.openrouter_api_key, settings.openrouter_model, candidates, recent)
         if choice is None:
             print("Nothing worth posting this run (model chose SKIP).")
             break
 
-        index, text = choice
+        index, text, follow_line = choice
         story = candidates[index]
         print(f"Picked: {story['title']} ({story['source']})")
         print(f"Post: {text}")
         link = direct_link(story)
+        # Posts whose card shows the article photo (publisher link, not Google News) get the follow line.
+        if follow_line and "news.google.com" not in link:
+            text = add_follow_line(text, follow_line)
+            print(f"Photo post, follow line added: {follow_line}")
 
         row = {
             "source_platform": "google_news",
@@ -92,6 +92,14 @@ def main() -> None:
         fresh = [s for s in fresh if s["id"] != story["id"]]
 
     print(f"Done. Posted {posted} item(s).")
+
+
+def add_follow_line(text: str, follow_line: str) -> str:
+    """Put the follow line just above the final 'via' credit line."""
+    lines = text.rstrip().splitlines()
+    if lines and lines[-1].lower().startswith("via "):
+        return "\n".join(lines[:-1]).rstrip() + "\n\n" + follow_line + "\n" + lines[-1]
+    return text.rstrip() + "\n\n" + follow_line
 
 
 if __name__ == "__main__":
