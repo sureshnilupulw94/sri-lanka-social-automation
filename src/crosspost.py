@@ -172,3 +172,7 @@ def add_source_link(text: str, source: str, link: str) -> str:
 def topic_for_today(db) -> str:
     """Alternate between the two communities the audience follows most."""
     return "AI Threads" if posted_count(db) % 2 else "Tech Threads"
+
+
+if __name__ == "__main__":
+    main()
