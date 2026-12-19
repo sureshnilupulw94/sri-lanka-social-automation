@@ -118,13 +118,19 @@ def icon_svgs(prefix: str, count: int = 24) -> list[tuple[str, str]]:
     listing = requests.get("https://api.iconify.design/collection", params={"prefix": prefix},
                            headers=HEADERS, timeout=30).json()
     groups = list((listing.get("categories") or {}).values()) or [listing.get("uncategorized") or []]
-    names, i = [], 0
-    while len(names) < count and any(i < len(g) for g in groups):
-        for g in groups:
-            if i < len(g) and g[i] not in names and not re.search(r"\d$", g[i]):
-                names.append(g[i])
-        i += 1
-    names = names[:count]
+    # Spread the sample across the whole pack and keep one icon per stem ("sparkles", "display"),
+    # so the slides don't fill up with variants of the same icon.
+    pool = [n for g in groups for n in g[:: max(1, len(g) // max(1, count // len(groups) + 1))]]
+    pool += [n for g in groups for n in g]
+    names, stems = [], set()
+    for n in pool:
+        stem = re.split(r"[-_]", n)[0]
+        if stem in stems or re.search(r"\d$", n) or n in names:
+            continue
+        names.append(n)
+        stems.add(stem)
+        if len(names) >= count:
+            break
     data = requests.get(f"https://api.iconify.design/{prefix}.json", params={"icons": ",".join(names)},
                         headers=HEADERS, timeout=30).json()
     out = []
@@ -439,7 +445,8 @@ def icon_slides(pack: dict, icons: list[tuple[str, str]], accent_theme: dict) ->
 
 TEXT_PROMPT = """You write one Threads post for @suresh4rl, an AI enthusiast who shares free resources for
 developers and designers. Voice: first person, plain, specific, no hype, no hashtags, at most one emoji.
-Never ask people to follow, like, repost or comment. Use only the facts below.
+Never ask people to follow, like, repost or comment. Use only the facts below, and never say a
+resource is new, just released or launched unless the facts say so.
 
 Resource type: {kind}
 Facts:
