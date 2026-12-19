@@ -49,7 +49,7 @@ They want tools that save time at work, cost little or nothing, and can be tried
 3. 3 short steps or features (no emojis). The bot lays them out differently each time.
 4. One honest catch from the facts, when there is one.
 5. About half the time, one specific question people can answer in a few words.
-6. The bot adds the link at the bottom itself. No follow lines anywhere.
+6. The bot adds a follow-and-reply line and the link at the bottom itself. Never write your own follow line.
 
 ## Card templates (choose one in "template")
 
