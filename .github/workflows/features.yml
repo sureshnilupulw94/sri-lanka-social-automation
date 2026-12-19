@@ -12,9 +12,14 @@ on:
         type: boolean
         default: true
       kind:
-        description: "Post type (auto = video at 4:45 and 9:45, carousel at 10:45, 17:15 and 21:45 Sri Lanka time, card otherwise)"
+        description: "Post type (auto = video 4:45/9:45, carousel 10:45/17:15/21:45, design 12:15/19:45/23:45 Sri Lanka time, card otherwise)"
         type: choice
-        options: [auto, card, carousel, video]
+        options: [auto, card, carousel, video, design]
+        default: auto
+      design_type:
+        description: "For design posts: palette, gradients or icons (auto rotates them)"
+        type: choice
+        options: [auto, palette, gradients, icons]
         default: auto
 
 concurrency:
@@ -32,8 +37,8 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-features.txt
-      - name: Install fonts and ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-inter ffmpeg
+      - name: Install fonts, ffmpeg and the SVG renderer
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-inter fonts-dejavu-core ffmpeg libcairo2
       - name: Restore the Kokoro voice model
         id: kokoro
         uses: actions/cache/restore@v4
@@ -58,6 +63,7 @@ jobs:
         env:
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
           FEATURE_KIND: ${{ github.event.inputs.kind || 'auto' }}
+          DESIGN_TYPE: ${{ github.event.inputs.design_type || 'auto' }}
           KOKORO_DIR: models
           GITHUB_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
