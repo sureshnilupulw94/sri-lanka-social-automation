@@ -12,9 +12,9 @@ on:
         type: boolean
         default: true
       kind:
-        description: "Post type (auto = video at 4:45 and 9:45 Sri Lanka time, card otherwise)"
+        description: "Post type (auto = video at 4:45 and 9:45, carousel at 10:45, 17:15 and 21:45 Sri Lanka time, card otherwise)"
         type: choice
-        options: [auto, card, video]
+        options: [auto, card, carousel, video]
         default: auto
 
 concurrency:
