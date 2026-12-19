@@ -27,6 +27,10 @@ PALETTES = {
     "dawn_pink": ["#EEE9E3", "#5D6113", "#75140B", "#DA170C", "#1A1007"],
 }
 
+# Not in the rotation: "neutral" frames design posts so the colours being showcased stand out;
+# design.py also drops the palette it is showcasing in here to build a mock UI from it.
+PALETTES_EXTRA = {"neutral": ["#111214", "#3A3D44", "#8A8F98", "#5B7CFA", "#FAFAF8"]}
+
 Colour = tuple[int, int, int]
 
 
@@ -84,7 +88,7 @@ def _pick_accents(candidates: list[Colour], bg: Colour, push: Colour, head: Colo
 
 
 def theme(name: str, mode: str = "light") -> dict:
-    colours = [rgb(h) for h in PALETTES.get(name, PALETTES["kraft"])]
+    colours = [rgb(h) for h in {**PALETTES, **PALETTES_EXTRA}.get(name, PALETTES["kraft"])]
     ordered = sorted(colours, key=luminance)
     darkest, lightest = ordered[0], ordered[-1]
     black, white = (12, 12, 14), (255, 255, 255)

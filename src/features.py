@@ -30,6 +30,8 @@ PLATFORM = "ai_tools"
 BRIEF = Path(__file__).resolve().parent.parent / "brief_tools.md"
 VIDEO_HOURS_UTC = {4, 23}  # 9:45am and 4:45am Sri Lanka time: Tue/Wed morning peak and the US evening
 CAROUSEL_HOURS_UTC = {5, 11, 16}  # 10:45am, 5:15pm and 9:45pm Sri Lanka time
+# Design-resource carousels (palettes, gradients, icon packs) replace three single tool cards.
+DESIGN_HOURS_UTC = (6, 14, 18)  # 12:15pm, 7:45pm and 11:45pm Sri Lanka time
 OPENROUTER_RESERVE = 20  # leave at least this many free OpenRouter requests for the news bot
 # Tools whose main uses shouldn't be promoted from this account (copyright, consent, scams).
 RISKY = re.compile(
@@ -110,9 +112,16 @@ def main() -> None:
 def run(db, supabase_url: str) -> str:
     dry_run = env("DRY_RUN", "false").lower() in ("1", "true", "yes")
     kind = env("FEATURE_KIND", "auto").lower()
-    if kind not in ("card", "video", "carousel"):
+    if kind not in ("card", "video", "carousel", "design"):
         hour = datetime.now(timezone.utc).hour
-        kind = "video" if hour in VIDEO_HOURS_UTC else "carousel" if hour in CAROUSEL_HOURS_UTC else "card"
+        kind = (
+            "video" if hour in VIDEO_HOURS_UTC
+            else "carousel" if hour in CAROUSEL_HOURS_UTC
+            else "design" if hour in DESIGN_HOURS_UTC
+            else "card"
+        )
+    if kind == "design":
+        return run_design(db, supabase_url, dry_run)
     print(f"Post type this run: {kind}{' (dry run)' if dry_run else ''}")
     brief = BRIEF.read_text(encoding="utf-8")
 
@@ -166,6 +175,49 @@ def run(db, supabase_url: str) -> str:
         palette, mode = choose_theme(recent_themes)
         return publish(db, supabase_url, tool, written, kind, dry_run, pick_layout(last_layout), palette, mode)
     return "nothing_posted"
+
+
+def run_design(db, supabase_url: str, dry_run: bool) -> str:
+    import random
+
+    from . import design
+    from .brand import PALETTES
+
+    dtype = env("DESIGN_TYPE", "auto").lower()
+    if dtype not in design.TYPES:
+        dtype = design.design_type_for_now(DESIGN_HOURS_UTC)
+    print(f"Post type this run: design ({dtype}){' (dry run)' if dry_run else ''}")
+    accent_theme = theme(random.choice(list(PALETTES)), "dark")
+    post = design.make_post(db, supabase_url, dry_run, dtype, ask, _json, upload, existing_source_ids, accent_theme)
+    print(f"Post text:\n{post['text']}\n")
+    for url in post["urls"]:
+        print(f"Slide: {url}")
+    if dry_run:
+        print("DRY RUN: not publishing and not saving.")
+        return "dry_run"
+
+    token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
+    user_id = env("THREADS_USER_ID", required=True)
+    try:
+        result = publish_carousel(token, user_id, post["text"], post["urls"], topic_tag="Design Threads")
+        posted_as = "carousel"
+    except Exception as error:
+        print(f"Carousel failed ({str(error)[:300]}); posting the cover on its own instead.")
+        result = publish_media(token, user_id, post["text"], image_url=post["urls"][0], topic_tag="Design Threads")
+        posted_as = "card_fallback"
+    first, *rest = post["ids"]
+    insert_content(db, {
+        "source_platform": design.PLATFORM, "source_id": first, "source_text": f"{post['label']}\n{post['url']}",
+        "target_platform": "threads", "processed_text": post["text"], "status": "posted",
+        "buffer_result": {"threads_post_id": result.get("id"), "kind": f"design_{dtype}", "posted_as": posted_as,
+                          "media": post["urls"][0]},
+    })
+    for other in rest:  # remember the other gradients in the set so they aren't reused
+        insert_content(db, {"source_platform": design.PLATFORM, "source_id": other, "source_text": other,
+                            "target_platform": "threads", "processed_text": "", "status": "used"})
+    print(f"Published to Threads: {result.get('id')} (design {dtype}, {posted_as})")
+    clean_old(db)
+    return f"posted_design_{dtype}"
 
 
 def _shortlist(items: list[dict], per_source: int = 5, total: int = 36) -> list[dict]:
