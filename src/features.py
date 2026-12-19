@@ -11,15 +11,17 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import ai
-from .card import draw_card
+from .brand import choose as choose_theme, theme
+from .card import carousel_slides, draw_card, template_of
 from .config import env
 from .dedupe import drop_repeats
 from .llm import gemini_chat
 from .storage import clean_old, upload
 from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_post_details, recent_posts
-from .threads_api import publish_media, publish_text
+from .threads_api import publish_carousel, publish_media, publish_text
 from .token_store import stored_threads_token
 from .tools_sources import details, gather
 
@@ -27,6 +29,7 @@ BOT = "features"
 PLATFORM = "ai_tools"
 BRIEF = Path(__file__).resolve().parent.parent / "brief_tools.md"
 VIDEO_HOURS_UTC = {4, 23}  # 9:45am and 4:45am Sri Lanka time: Tue/Wed morning peak and the US evening
+CAROUSEL_HOURS_UTC = {5, 11, 16}  # 10:45am, 5:15pm and 9:45pm Sri Lanka time
 OPENROUTER_RESERVE = 20  # leave at least this many free OpenRouter requests for the news bot
 # Tools whose main uses shouldn't be promoted from this account (copyright, consent, scams).
 RISKY = re.compile(
@@ -68,6 +71,7 @@ Facts about the tool (use ONLY these; never invent numbers, prices, features or 
 {facts}
 
 This post will be a {kind}. {question_rule}
+{template_rule}
 Recent posts started like this. Do NOT start the same way or reuse their structure:
 {openings}
 
@@ -79,6 +83,7 @@ Reply with JSON only, no markdown, in exactly this shape:
   "catch": "one honest limit or catch from the facts, under 80 characters, or empty",
   "question": "one specific question under 70 characters, or empty",
   "card": {{
+    "template": "checklist, number or steps (see the brief's card templates)",
     "headline": "under 48 characters",
     "accent": "1-3 words from the headline to show in green",
     "subline": "under 34 characters",
@@ -105,8 +110,9 @@ def main() -> None:
 def run(db, supabase_url: str) -> str:
     dry_run = env("DRY_RUN", "false").lower() in ("1", "true", "yes")
     kind = env("FEATURE_KIND", "auto").lower()
-    if kind not in ("card", "video"):
-        kind = "video" if datetime.now(timezone.utc).hour in VIDEO_HOURS_UTC else "card"
+    if kind not in ("card", "video", "carousel"):
+        hour = datetime.now(timezone.utc).hour
+        kind = "video" if hour in VIDEO_HOURS_UTC else "carousel" if hour in CAROUSEL_HOURS_UTC else "card"
     print(f"Post type this run: {kind}{' (dry run)' if dry_run else ''}")
     brief = BRIEF.read_text(encoding="utf-8")
 
@@ -116,13 +122,14 @@ def run(db, supabase_url: str) -> str:
     # Skip tools already featured in the last 30 days, and stories the news bot posted this week.
     recent_names = [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, [PLATFORM], hours=24 * 30, limit=200)]
     recent_names += [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, ["google_news"], hours=24 * 7, limit=200)]
-    latest = recent_post_details(db, 10)
+    latest = recent_post_details(db, 30)
     openings = "\n".join(
         f"- {((r.get('processed_text') or '').strip().splitlines() or [''])[0][:90]}" for r in latest
     ) or "- (none yet)"
-    last_layout = next(
-        ((r.get("buffer_result") or {}).get("layout", "") for r in latest if r.get("source_platform") == PLATFORM), ""
-    )
+    mine = [r.get("buffer_result") or {} for r in latest if r.get("source_platform") == PLATFORM]
+    last_layout = next((b.get("layout", "") for b in mine), "")
+    recent_themes = [(b["palette"], b.get("mode", "light")) for b in mine if b.get("palette")]
+    recent_templates = [b["template"] for b in mine if b.get("template")][:2]
     fresh = drop_repeats(fresh, recent_names, key="name")
     print(f"{len(found)} tools found, {len(fresh)} not featured before.")
     if not fresh:
@@ -152,11 +159,12 @@ def run(db, supabase_url: str) -> str:
             print(f"Too little information about {tool['name']}; trying the next pick.")
             continue
         print(f"Picked: {tool['name']} ({tool['source']}) {tool['url']}")
-        written = write_post(brief, facts, kind, openings)
+        written = write_post(brief, facts, kind, openings, recent_templates)
         if written is None:
             print("Could not write a post that passes the checks; trying the next pick.")
             continue
-        return publish(db, supabase_url, tool, written, kind, dry_run, pick_layout(last_layout))
+        palette, mode = choose_theme(recent_themes)
+        return publish(db, supabase_url, tool, written, kind, dry_run, pick_layout(last_layout), palette, mode)
     return "nothing_posted"
 
 
@@ -195,22 +203,26 @@ def ask(prompt: str, max_tokens: int) -> str | None:
     return None
 
 
-def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)") -> dict | None:
+def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)", recent_templates=()) -> dict | None:
     import random
 
+    template_rule = (
+        "Recent cards used these templates, so prefer a different one if it fits: " + ", ".join(recent_templates)
+        if recent_templates else ""
+    )
     question_rule = (
         "Include a question." if random.random() < 0.5 else "Leave the question empty this time."
     )
     script_rule = (
-        "45-60 word voice script as described in the brief" if kind == "video" else "empty string"
+        "35-55 word voice script as described in the brief" if kind == "video" else "empty string"
     )
     feedback = ""
     for attempt in range(2):
         answer = ask(
             WRITE_PROMPT.format(
-                brief=brief, facts=facts[:6000], kind="card image post" if kind == "card" else "short video post",
+                brief=brief, facts=facts[:6000], kind={"card": "card image post", "video": "short video post", "carousel": "5-slide carousel post"}[kind],
                 question_rule=question_rule, script_rule=script_rule, feedback=feedback,
-                openings=openings,
+                openings=openings, template_rule=template_rule,
             ),
             1500,
         )
@@ -241,7 +253,7 @@ def check(data: dict | None, facts: str, kind: str) -> list[str]:
         problems.append("card needs a headline and 3-4 ticks")
     if len(card.get("headline") or "") > 60:
         problems.append("card headline too long")
-    if kind == "video" and len((data.get("script") or "").split()) < 30:
+    if kind == "video" and len((data.get("script") or "").split()) < 25:
         problems.append("voice script too short")
     everything = " ".join(
         [data.get("hook", ""), data.get("body", ""), " ".join(map(str, data.get("steps") or [])), data.get("question", ""),
@@ -293,18 +305,24 @@ def pick_layout(last_layout: str) -> str:
     return random.choice([x for x in LAYOUTS if x != last_layout])
 
 
-def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool, layout: str = "numbered") -> str:
+def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool, layout: str = "numbered",
+            palette: str = "kraft", mode: str = "light") -> str:
     card = dict(data["card"])
-    card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar=CARD_BAR)
+    card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar=CARD_BAR, theme=theme(palette, mode))
     # A version number ("0.3.0") isn't a meaningful stat for a badge, so leave the badge out.
     if re.fullmatch(r"v?\d+(?:\.\d+){2,}", str(card.get("badge_value") or "").strip()):
         card["badge_value"] = ""
+    template = template_of(card)
+    if kind == "carousel" and template == "steps":
+        template = "number" if card.get("badge_value") else "checklist"  # slide 3 already shows the steps
+    card["template"] = template
     text = compose_text(data, tool["url"], layout)
-    print(f"Layout: {layout}")
+    print(f"Theme: {palette} ({mode}), template: {template}, layout: {layout}")
     print(f"Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     slug = re.sub(r"[^a-z0-9]+", "-", tool["name"].lower()).strip("-")[:40]
     folder = "dryrun" if dry_run else ("videos" if kind == "video" else "cards")
+    slide_urls: list[str] = []
 
     with tempfile.TemporaryDirectory() as tmp:
         if kind == "video":
@@ -314,11 +332,24 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
             seconds = render_video(card, data["script"], path)
             print(f"Video built: {seconds:.1f}s")
             media_url = upload(db, supabase_url, f"{folder}/{stamp}-{slug}.mp4", Path(path).read_bytes(), "video/mp4")
+        elif kind == "carousel":
+            steps = [_clean_step(x) for x in (data.get("steps") or [])[:3] if _clean_step(x)]
+            domain = re.sub(r"^www\.", "", urlparse(tool["url"]).netloc)
+            slides = carousel_slides(card, tool["name"], data["body"].strip(), steps,
+                                     (data.get("catch") or "").strip(), (data.get("question") or "").strip(), domain)
+            for n, im in enumerate(slides, 1):
+                path = os.path.join(tmp, f"slide{n}.png")
+                im.save(path)
+                slide_urls.append(upload(db, supabase_url, f"{folder}/{stamp}-{slug}-{n}.png", Path(path).read_bytes(), "image/png"))
+            media_url = slide_urls[0]
+            print(f"Carousel built: {len(slides)} slides")
         else:
             path = os.path.join(tmp, "card.png")
             draw_card(card).save(path)
             media_url = upload(db, supabase_url, f"{folder}/{stamp}-{slug}.png", Path(path).read_bytes(), "image/png")
     print(f"Media: {media_url}")
+    for url in slide_urls[1:]:
+        print(f"Slide: {url}")
     if kind == "video":
         print(f"Voice script: {data.get('script')}")
 
@@ -337,26 +368,35 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         "target_platform": "threads",
         "processed_text": text,
     }
-    try:
-        result = publish_media(
-            token, user_id, text,
-            image_url=None if kind == "video" else media_url,
-            video_url=media_url if kind == "video" else None,
-            made_with_ai=kind == "video",  # AI voice
-            topic_tag=topic_tag,
-        )
-    except Exception as error:
-        print(f"Media post failed ({str(error)[:300]}); posting as a text post with the link instead.")
+    result = None
+    if kind == "carousel":
         try:
-            result = publish_text(token, user_id, text, tool["url"], topic_tag=topic_tag)
-            kind = "text_fallback"
-        except Exception as error2:
-            insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error2)[:1000]}})
-            raise
-    insert_content(
-        db,
-        {**row, "status": "posted", "buffer_result": {"threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"], "layout": layout}},
-    )
+            result = publish_carousel(token, user_id, text, slide_urls, topic_tag=topic_tag)
+        except Exception as error:
+            print(f"Carousel failed ({str(error)[:300]}); posting the cover card on its own instead.")
+            kind = "card_fallback"
+    if result is None:
+        try:
+            result = publish_media(
+                token, user_id, text,
+                image_url=None if kind == "video" else media_url,
+                video_url=media_url if kind == "video" else None,
+                made_with_ai=kind == "video",  # AI voice
+                topic_tag=topic_tag,
+            )
+        except Exception as error:
+            print(f"Media post failed ({str(error)[:300]}); posting as a text post with the link instead.")
+            try:
+                result = publish_text(token, user_id, text, tool["url"], topic_tag=topic_tag)
+                kind = "text_fallback"
+            except Exception as error2:
+                insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error2)[:1000]}})
+                raise
+    details_saved = {
+        "threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"],
+        "layout": layout, "palette": palette, "mode": mode, "template": template,
+    }
+    insert_content(db, {**row, "status": "posted", "buffer_result": details_saved})
     print(f"Published to Threads: {result.get('id')} ({kind})")
     clean_old(db)
     return f"posted_{kind}"

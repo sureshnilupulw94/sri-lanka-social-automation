@@ -1,7 +1,8 @@
-"""Animated card videos: the card builds itself up while Kokoro reads a short script, with captions.
+"""Animated card videos: the card builds itself up while Kokoro reads a short script.
 
-The headline types in, the sub-line and ticks appear in step with the voice, the number badge counts
-up, and the follow bar slides in at the end. Frames are drawn with Pillow and encoded by ffmpeg.
+The card settles in with a gentle zoom, the headline types in, ticks or steps slide and fade in with
+the voice, the number counts up, a thin progress bar runs along the top, and captions show the words
+as they are spoken with the current word highlighted. Frames are drawn with Pillow, encoded by ffmpeg.
 """
 
 import os
@@ -10,6 +11,8 @@ import subprocess
 import tempfile
 
 import numpy as np
+
+from PIL import Image
 
 from .card import H, W, draw_card, layout
 
@@ -37,19 +40,39 @@ def synthesize(script: str) -> tuple[np.ndarray, int, list[tuple[float, float, s
     return np.concatenate(pieces) if pieces else np.zeros(sr, dtype=np.float32), sr, timings
 
 
-def caption_chunks(timings: list[tuple[float, float, str]], words_per_chunk: int = 4) -> list[tuple[float, float, str]]:
-    """Split each sentence into short caption chunks, timed by their share of the sentence's letters."""
+def caption_chunks(timings: list[tuple[float, float, str]], words_per_chunk: int = 4) -> list[tuple[float, float, str, list[float]]]:
+    """Split each sentence into short caption chunks, timed by their share of the sentence's letters.
+
+    Each chunk also carries the start time of every word in it, so the word being spoken can be lit up.
+    """
     chunks = []
     for start, end, sentence in timings:
         words = sentence.split()
-        groups = [" ".join(words[i : i + words_per_chunk]) for i in range(0, len(words), words_per_chunk)]
-        total = sum(len(g) for g in groups) or 1
-        t = start
-        for g in groups:
-            d = (end - start) * len(g) / total
-            chunks.append((t, t + d, g))
-            t += d
+        total = sum(len(w) + 1 for w in words) or 1
+        word_starts, t = [], start
+        for w in words:
+            word_starts.append(t)
+            t += (end - start) * (len(w) + 1) / total
+        for i in range(0, len(words), words_per_chunk):
+            group = words[i : i + words_per_chunk]
+            starts = word_starts[i : i + words_per_chunk]
+            chunk_end = word_starts[i + words_per_chunk] if i + words_per_chunk < len(words) else end
+            chunks.append((starts[0], chunk_end, " ".join(group), starts))
     return chunks
+
+
+def _ease(x: float) -> float:
+    x = max(0.0, min(1.0, x))
+    return 1 - (1 - x) ** 3
+
+
+def _zoom(frame: bytes, scale: float) -> bytes:
+    """Scale the frame up around its centre and crop back to size (used for the settle-in)."""
+    im = Image.frombytes("RGB", (W, H), frame)
+    w, h = int(W * scale), int(H * scale)
+    im = im.resize((w, h), Image.BILINEAR)
+    left, top = (w - W) // 2, (h - H) // 2
+    return im.crop((left, top, left + W, top + H)).tobytes()
 
 
 def render_video(fields: dict, script: str, out_path: str) -> float:
@@ -85,18 +108,28 @@ def render_video(fields: dict, script: str, out_path: str) -> float:
         cache: dict = {}
         for frame in range(int(total * FPS)):
             t = frame / FPS
+            caption = None
+            for s, e, text, starts in captions:
+                if s <= t < e:
+                    hot = sum(1 for w in starts if t >= w) - 1
+                    caption = (text, hot)
+                    break
             state = {
                 "head_chars": int(head_len * min(1.0, t / 1.2)),
                 "sub": t >= 1.3,
-                "ticks": sum(1 for tt in tick_times if t >= tt),
-                "badge": max(0.0, min(1.0, (t - 1.6) / 1.4)),
-                "bar": max(0.0, min(1.0, (t - voice_end + 0.3) / 0.6)),
-                "caption": next((c for s, e, c in captions if s <= t < e), None),
+                # Each tick slides and fades in over 0.4 s.
+                "ticks": round(sum(_ease((t - tt) / 0.4) for tt in tick_times), 2),
+                "badge": round(_ease((t - 1.6) / 1.4), 2),
+                "bar": round(_ease((t - voice_end + 0.3) / 0.6), 2),
+                "caption": caption,
+                "progress": round(min(1.0, t / total) * 200) / 200,
             }
-            key = (state["head_chars"], state["sub"], state["ticks"], round(state["badge"], 2), round(state["bar"], 2), state["caption"])
+            scale = round(1.0 + 0.05 * (1 - _ease(t / 1.2)), 3)
+            key = tuple(sorted((k, str(v)) for k, v in state.items())) + (scale,)
             if key not in cache:
                 cache.clear()  # states only move forward, so only the latest frame is worth keeping
-                cache[key] = draw_card(fields, lay, state).tobytes()
+                image = draw_card(fields, lay, state).tobytes()
+                cache[key] = _zoom(image, scale) if scale > 1.0 else image
             proc.stdin.write(cache[key])
         proc.stdin.close()
         if proc.wait() != 0:

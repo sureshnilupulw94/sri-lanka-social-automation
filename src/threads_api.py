@@ -61,6 +61,29 @@ def publish_media(
     return _publish(access_token, user_id, creation_id)
 
 
+def publish_carousel(
+    access_token: str, user_id: str, text: str, image_urls: list[str], topic_tag: str | None = TOPIC_TAG
+) -> dict:
+    """Publish a carousel: one container per image, then a carousel container that holds them."""
+    children = []
+    for url in image_urls[:20]:
+        response = requests.post(
+            f"{THREADS_BASE}/{user_id}/threads",
+            params={"media_type": "IMAGE", "image_url": url, "is_carousel_item": "true", "access_token": access_token},
+            timeout=60,
+        )
+        _raise(response)
+        child = response.json()["id"]
+        _wait_until_ready(access_token, child, timeout=120)
+        children.append(child)
+    if len(children) < 2:
+        raise RuntimeError("A carousel needs at least two images")
+    params = {"media_type": "CAROUSEL", "children": ",".join(children), "text": fit_text(text), "access_token": access_token}
+    creation_id = _create_container(user_id, params, topic_tag)
+    _wait_until_ready(access_token, creation_id, timeout=180)
+    return _publish(access_token, user_id, creation_id)
+
+
 def _create_container(user_id: str, params: dict, topic_tag: str | None) -> str:
     if topic_tag:
         response = requests.post(
