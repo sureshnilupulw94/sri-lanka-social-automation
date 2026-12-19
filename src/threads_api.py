@@ -158,7 +158,11 @@ def fit_text(text: str, limit: int = MAX_TEXT) -> str:
             lines.pop()
         if lines and "@suresh4rl" in lines[-1].lower() and len(lines[-1]) <= 120:
             tail.insert(0, lines.pop())
-    credit = "\n".join(tail)
+    # The follow line sits a blank line above the source / link block.
+    if len(tail) > 1 and "@suresh4rl" in tail[0].lower():
+        credit = tail[0] + "\n\n" + "\n".join(tail[1:])
+    else:
+        credit = "\n".join(tail)
     body = "\n".join(lines).rstrip() if credit else text
     room = limit - (len(credit) + 2 if credit else 0)
     cut = body[:room]

@@ -33,7 +33,7 @@ Step 1: choose the ONE candidate most worth posting for people who follow AI, fo
 Skip clickbait, ads, press-release fluff, stock tips, politics, anything not really about AI, and big
 capability claims that only an aggregator reports.
 Step 2: write the post using this format from the brief: {post_format}
-Follow the brief's "Every post must" and "Never" lists. Keep the post under 380 characters before the credit line.
+Follow the brief's "Every post must" and "Never" lists. Keep the post under 320 characters before the credit line (the bot adds a follow line and the link).
 {question_rule}
 Recent posts started like this. Do NOT start the same way or reuse their structure:
 {openings}

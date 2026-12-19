@@ -2,6 +2,7 @@
 
 import re
 
+from .hooks import add_follow_line as add_hook, follow_line
 from .ai import free_requests_left, pick_and_write
 from .config import load_settings
 from .dedupe import drop_repeats
@@ -110,6 +111,7 @@ def run(settings, db) -> str:
         print(f"Post: {text}")
         link = direct_link(story)
         text = add_source_link(text, story["source"], link)
+        text = add_hook(text, follow_line("news", [r.get("processed_text") or "" for r in latest], text))
 
         row = {
             "source_platform": "google_news",

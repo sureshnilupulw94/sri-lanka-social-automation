@@ -18,6 +18,7 @@ from .brand import choose as choose_theme, theme
 from .card import carousel_slides, draw_card, template_of
 from .config import env
 from .dedupe import drop_repeats
+from .hooks import add_follow_line as add_hook, follow_line
 from .llm import gemini_chat
 from .storage import clean_old, upload
 from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_post_details, recent_posts
@@ -189,6 +190,8 @@ def run_design(db, supabase_url: str, dry_run: bool) -> str:
     print(f"Post type this run: design ({dtype}){' (dry run)' if dry_run else ''}")
     accent_theme = theme(random.choice(list(PALETTES)), "dark")
     post = design.make_post(db, supabase_url, dry_run, dtype, ask, _json, upload, existing_source_ids, accent_theme)
+    recent_texts = [r.get("processed_text") or "" for r in recent_post_details(db, 15)] if db else []
+    post["text"] = add_hook(post["text"], follow_line("design", recent_texts, post["text"]))
     print(f"Post text:\n{post['text']}\n")
     for url in post["urls"]:
         print(f"Slide: {url}")
@@ -369,6 +372,8 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         template = "number" if card.get("badge_value") else "checklist"  # slide 3 already shows the steps
     card["template"] = template
     text = compose_text(data, tool["url"], layout)
+    recent_texts = [r.get("processed_text") or "" for r in recent_post_details(db, 15)] if db else []
+    text = add_hook(text, follow_line("tool", recent_texts, text))
     print(f"Theme: {palette} ({mode}), template: {template}, layout: {layout}")
     print(f"Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
