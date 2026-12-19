@@ -335,7 +335,7 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         elif kind == "carousel":
             steps = [_clean_step(x) for x in (data.get("steps") or [])[:3] if _clean_step(x)]
             domain = re.sub(r"^www\.", "", urlparse(tool["url"]).netloc)
-            slides = carousel_slides(card, tool["name"], data["body"].strip(), steps,
+            slides = carousel_slides(card, tool["name"].split("/")[-1], data["body"].strip(), steps,
                                      (data.get("catch") or "").strip(), (data.get("question") or "").strip(), domain)
             for n, im in enumerate(slides, 1):
                 path = os.path.join(tmp, f"slide{n}.png")
