@@ -127,8 +127,10 @@ def fit_text(text: str, limit: int = MAX_TEXT) -> str:
     lines = text.splitlines()
     tail = []
     # Keep the final 'via' credit (or link) line, and the follow line just above it if there is one.
-    if lines and (lines[-1].lower().startswith("via ") or "http" in lines[-1]):
+    if lines and (lines[-1].lower().startswith(("via ", "source:")) or "http" in lines[-1]):
         tail.insert(0, lines.pop())
+        if "http" in tail[0] and lines and lines[-1].lower().startswith("source:"):
+            tail.insert(0, lines.pop())
         while lines and not lines[-1].strip():
             lines.pop()
         if lines and "@suresh4rl" in lines[-1].lower() and len(lines[-1]) <= 120:

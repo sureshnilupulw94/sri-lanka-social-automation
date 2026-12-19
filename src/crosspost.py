@@ -1,5 +1,7 @@
 """Every run: read the news feeds, pick the best new AI story, write it in the brief's style, and post it to Threads."""
 
+import re
+
 from .ai import free_requests_left, pick_and_write
 from .config import load_settings
 from .dedupe import drop_repeats
@@ -10,6 +12,7 @@ from .supabase_db import (
     insert_content,
     log_run,
     posted_count,
+    recent_post_details,
     recent_posts,
     recent_titles,
 )
@@ -58,6 +61,8 @@ def run(settings, db) -> str:
     posted_titles = [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, ["google_news"])]
     before = len(fresh)
     fresh = drop_repeats(fresh, posted_titles)
+    # Skip aggregators and AI-written news sites: one wrong headline costs more trust than ten right ones earn.
+    fresh = [s for s in fresh if not AGGREGATORS.search(f"{s['source']} {s['link']}")]
     print(f"{len(fresh)} not posted before ({before - len(fresh)} dropped as repeats of the same story).")
 
     # Every other post, only consider stories that already have the publisher's own link
@@ -73,6 +78,11 @@ def run(settings, db) -> str:
 
     posted = 0
     recent = recent_titles(db)
+    latest = recent_post_details(db, 10)
+    openings = [((r.get("processed_text") or "").strip().splitlines() or [""])[0][:90] for r in latest]
+    last_format = next(
+        ((r.get("buffer_result") or {}).get("format", "") for r in latest if r.get("source_platform") == "google_news"), ""
+    )
     while posted < settings.max_posts_per_run and fresh:
         candidates = fresh[:CANDIDATES_PER_RUN]
         try:
@@ -83,6 +93,8 @@ def run(settings, db) -> str:
                 recent,
                 gemini_key=settings.gemini_api_key,
                 use_openrouter=use_openrouter,
+                openings=openings,
+                last_format=last_format,
             )
         except RuntimeError as error:
             # Busy free models are normal; log it and try again next run instead of failing red.
@@ -92,15 +104,12 @@ def run(settings, db) -> str:
             print("Nothing worth posting this run (model chose SKIP).")
             break
 
-        index, text, follow_line = choice
+        index, text, post_format = choice
         story = candidates[index]
         print(f"Picked: {story['title']} ({story['source']})")
         print(f"Post: {text}")
         link = direct_link(story)
-        # Posts whose card shows the article photo (publisher link, not Google News) get the follow line.
-        if follow_line and "news.google.com" not in link:
-            text = add_follow_line(text, follow_line)
-            print(f"Photo post, follow line added: {follow_line}")
+        text = add_source_link(text, story["source"], link)
 
         row = {
             "source_platform": "google_news",
@@ -115,7 +124,7 @@ def run(settings, db) -> str:
             return "dry_run"
 
         try:
-            result = publish_text(threads_token, settings.threads_user_id, text, link)
+            result = publish_text(threads_token, settings.threads_user_id, text, link, topic_tag=topic_for_today(db))
         except Exception as error:  # record the failure so the same story is not retried forever
             insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error)[:1000]}})
             raise
@@ -125,7 +134,7 @@ def run(settings, db) -> str:
             {
                 **row,
                 "status": "posted",
-                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link},
+                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link, "format": post_format},
             },
         )
         print(f"Published to Threads: {result.get('id')}")
@@ -137,13 +146,29 @@ def run(settings, db) -> str:
     return "posted" if posted else "nothing_posted"
 
 
-def add_follow_line(text: str, follow_line: str) -> str:
-    """Put the follow line just above the final 'via' credit line."""
+AGGREGATORS = re.compile(
+    r"(dailyhunt|bol ?news|bolnews|newsgpt|newsbreak|inshorts|flipboard|ground\.news|headtopics|biztoc|"
+    r"newsnow|newsbytes|msn\.com|opindia|latestly|knowtechie)",
+    re.IGNORECASE,
+)
+
+
+def add_source_link(text: str, source: str, link: str) -> str:
+    """Swap the final 'via X' line for the source name and, at the very bottom, the article link.
+
+    Google News redirect links are long and ugly, so those posts keep only the name (the preview
+    card still links to the story).
+    """
     lines = text.rstrip().splitlines()
     if lines and lines[-1].lower().startswith("via "):
-        return "\n".join(lines[:-1]).rstrip() + "\n\n" + follow_line + "\n" + lines[-1]
-    return text.rstrip() + "\n\n" + follow_line
+        source = lines[-1][4:].strip() or source
+        lines = lines[:-1]
+    body = "\n".join(lines).rstrip()
+    if "news.google.com" in link:
+        return f"{body}\n\nSource: {source}"
+    return f"{body}\n\nSource: {source}\n{link}"
 
 
-if __name__ == "__main__":
-    main()
+def topic_for_today(db) -> str:
+    """Alternate between the two communities the audience follows most."""
+    return "AI Threads" if posted_count(db) % 2 else "Tech Threads"

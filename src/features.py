@@ -18,7 +18,7 @@ from .config import env
 from .dedupe import drop_repeats
 from .llm import gemini_chat
 from .storage import clean_old, upload
-from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_posts
+from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_post_details, recent_posts
 from .threads_api import publish_media, publish_text
 from .token_store import stored_threads_token
 from .tools_sources import details, gather
@@ -34,8 +34,15 @@ RISKY = re.compile(
     r"scrap(e|er|ing) (linkedin|instagram|profiles|emails)|ai detector bypass|humaniz(e|er) .*detect)",
     re.I,
 )
-DEFAULT_FOLLOW = "Follow @suresh4rl for a new AI tool every day."
-BANNED = re.compile(r"\b(breaking|game[- ]?changer|revolutionary|99% of|like and repost|like & repost|repost this|comment ['\"]?\w+['\"]? below|drop ['\"]?\w+['\"]? in the)\b", re.I)
+BANNED = re.compile(
+    r"\b(breaking|game[- ]?changer|revolutionary|99% of|like and repost|like & repost|repost this|"
+    r"comment ['\"]?\w+['\"]? below|drop ['\"]?\w+['\"]? in the|plot twist|buckle up|let that sink in|"
+    r"follow @|follow me|follow suresh|you won't believe|insane)\b",
+    re.I,
+)
+# Text layouts rotate so the feed never looks like one template (the card image carries the checklist).
+LAYOUTS = ("numbered", "prose", "use_and_catch")
+CARD_BAR = "@suresh4rl · AI TOOLS I'D ACTUALLY TRY"
 
 PICK_PROMPT = """You choose AI tools for the Threads account described in this brief:
 === BRIEF ===
@@ -61,14 +68,16 @@ Facts about the tool (use ONLY these; never invent numbers, prices, features or 
 {facts}
 
 This post will be a {kind}. {question_rule}
+Recent posts started like this. Do NOT start the same way or reuse their structure:
+{openings}
 
 Reply with JSON only, no markdown, in exactly this shape:
 {{
-  "hook": "one punchy first line, under 90 characters",
+  "hook": "first line in your own voice, under 90 characters: the benefit, a surprising detail or your opinion",
   "body": "1-2 sentences: what it is and who it helps, under 170 characters",
-  "steps": ["3 short steps or features, each under 45 characters"],
+  "steps": ["3 short steps or features, each under 45 characters, no emojis"],
+  "catch": "one honest limit or catch from the facts, under 80 characters, or empty",
   "question": "one specific question under 70 characters, or empty",
-  "follow": "a creative line inviting people to follow @suresh4rl, under 60 characters, tied to this tool",
   "card": {{
     "headline": "under 48 characters",
     "accent": "1-3 words from the headline to show in green",
@@ -107,6 +116,13 @@ def run(db, supabase_url: str) -> str:
     # Skip tools already featured in the last 30 days, and stories the news bot posted this week.
     recent_names = [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, [PLATFORM], hours=24 * 30, limit=200)]
     recent_names += [(r.get("source_text") or "").split("\n")[0] for r in recent_posts(db, ["google_news"], hours=24 * 7, limit=200)]
+    latest = recent_post_details(db, 10)
+    openings = "\n".join(
+        f"- {((r.get('processed_text') or '').strip().splitlines() or [''])[0][:90]}" for r in latest
+    ) or "- (none yet)"
+    last_layout = next(
+        ((r.get("buffer_result") or {}).get("layout", "") for r in latest if r.get("source_platform") == PLATFORM), ""
+    )
     fresh = drop_repeats(fresh, recent_names, key="name")
     print(f"{len(found)} tools found, {len(fresh)} not featured before.")
     if not fresh:
@@ -136,11 +152,11 @@ def run(db, supabase_url: str) -> str:
             print(f"Too little information about {tool['name']}; trying the next pick.")
             continue
         print(f"Picked: {tool['name']} ({tool['source']}) {tool['url']}")
-        written = write_post(brief, facts, kind)
+        written = write_post(brief, facts, kind, openings)
         if written is None:
             print("Could not write a post that passes the checks; trying the next pick.")
             continue
-        return publish(db, supabase_url, tool, written, kind, dry_run)
+        return publish(db, supabase_url, tool, written, kind, dry_run, pick_layout(last_layout))
     return "nothing_posted"
 
 
@@ -179,7 +195,7 @@ def ask(prompt: str, max_tokens: int) -> str | None:
     return None
 
 
-def write_post(brief: str, facts: str, kind: str) -> dict | None:
+def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)") -> dict | None:
     import random
 
     question_rule = (
@@ -194,6 +210,7 @@ def write_post(brief: str, facts: str, kind: str) -> dict | None:
             WRITE_PROMPT.format(
                 brief=brief, facts=facts[:6000], kind="card image post" if kind == "card" else "short video post",
                 question_rule=question_rule, script_rule=script_rule, feedback=feedback,
+                openings=openings,
             ),
             1500,
         )
@@ -217,6 +234,9 @@ def check(data: dict | None, facts: str, kind: str) -> list[str]:
         problems.append("hook and body are required")
     if not isinstance(data.get("steps"), list) or len(data.get("steps") or []) < 2:
         problems.append("give 3 steps")
+    hook = str(data.get("hook") or "")
+    if len(re.findall(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", " ".join([hook, str(data.get("body") or "")]))) > 1:
+        problems.append("use at most one emoji")
     if not card.get("headline") or not isinstance(card.get("ticks"), list) or len(card.get("ticks") or []) < 3:
         problems.append("card needs a headline and 3-4 ticks")
     if len(card.get("headline") or "") > 60:
@@ -225,6 +245,7 @@ def check(data: dict | None, facts: str, kind: str) -> list[str]:
         problems.append("voice script too short")
     everything = " ".join(
         [data.get("hook", ""), data.get("body", ""), " ".join(map(str, data.get("steps") or [])), data.get("question", ""),
+         data.get("catch", ""),
          card.get("headline", ""), card.get("subline", ""), " ".join(map(str, card.get("ticks") or [])),
          card.get("badge_value", ""), data.get("script", "")]
     )
@@ -238,24 +259,48 @@ def check(data: dict | None, facts: str, kind: str) -> list[str]:
     return problems
 
 
-def compose_text(data: dict, url: str) -> str:
-    steps = "\n".join(f"✅ {str(s).strip().lstrip('✅').strip()}" for s in (data.get("steps") or [])[:3])
-    parts = [data["hook"].strip(), data["body"].strip(), steps]
+def _clean_step(step) -> str:
+    return re.sub(r"^[\s\u2705\u2714\u2611\-\u2022\d.)]+", "", str(step)).strip().rstrip(".")
+
+
+def compose_text(data: dict, url: str, layout: str = "numbered") -> str:
+    """Hook, body, the steps in one of three layouts, an optional question, then the link at the bottom."""
+    steps = [_clean_step(s) for s in (data.get("steps") or [])[:3] if _clean_step(s)]
+    catch = (data.get("catch") or "").strip()
+    if catch and catch[-1] not in ".!?":
+        catch += "."
+    parts = [data["hook"].strip(), data["body"].strip()]
+    if layout == "prose" and steps:
+        low = [x[0].lower() + x[1:] for x in steps]
+        listed = ", ".join(low[:-1]) + (", then " if len(low) > 1 else "") + low[-1]
+        parts.append(f"How it works: {listed}.")
+        if catch:
+            parts.append(f"The catch: {catch[0].lower() + catch[1:]}")
+    elif layout == "use_and_catch" and steps:
+        parts.append("\n".join(f"\u2192 {x}" for x in steps))
+        if catch:
+            parts.append(f"Honest catch: {catch[0].lower() + catch[1:]}")
+    else:
+        parts.append("\n".join(f"{n}. {x}" for n, x in enumerate(steps, 1)))
     if (data.get("question") or "").strip():
         parts.append(data["question"].strip())
-    follow = (data.get("follow") or "").strip()
-    if "@suresh4rl" not in follow.lower() or len(follow) > 90:
-        follow = DEFAULT_FOLLOW
-    return "\n\n".join(parts) + f"\n\n{follow}\n🔗 {url}"
+    return "\n\n".join(p for p in parts if p) + f"\n\nTry it: {url}"
 
 
-def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool) -> str:
+def pick_layout(last_layout: str) -> str:
+    import random
+
+    return random.choice([x for x in LAYOUTS if x != last_layout])
+
+
+def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: bool, layout: str = "numbered") -> str:
     card = dict(data["card"])
-    card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar="FOLLOW @suresh4rl FOR DAILY AI TOOLS")
+    card.update(pill="AI TOOL · TRY IT", source=tool["source"], follow_bar=CARD_BAR)
     # A version number ("0.3.0") isn't a meaningful stat for a badge, so leave the badge out.
     if re.fullmatch(r"v?\d+(?:\.\d+){2,}", str(card.get("badge_value") or "").strip()):
         card["badge_value"] = ""
-    text = compose_text(data, tool["url"])
+    text = compose_text(data, tool["url"], layout)
+    print(f"Layout: {layout}")
     print(f"Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     slug = re.sub(r"[^a-z0-9]+", "-", tool["name"].lower()).strip("-")[:40]
@@ -281,6 +326,8 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         print("DRY RUN: not publishing and not saving.")
         return "dry_run"
 
+    # Alternate the two communities the audience follows most.
+    topic_tag = "AI Threads" if datetime.now(timezone.utc).hour % 2 else "Tech Threads"
     token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
     user_id = env("THREADS_USER_ID", required=True)
     row = {
@@ -296,18 +343,19 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
             image_url=None if kind == "video" else media_url,
             video_url=media_url if kind == "video" else None,
             made_with_ai=kind == "video",  # AI voice
+            topic_tag=topic_tag,
         )
     except Exception as error:
         print(f"Media post failed ({str(error)[:300]}); posting as a text post with the link instead.")
         try:
-            result = publish_text(token, user_id, text, tool["url"])
+            result = publish_text(token, user_id, text, tool["url"], topic_tag=topic_tag)
             kind = "text_fallback"
         except Exception as error2:
             insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error2)[:1000]}})
             raise
     insert_content(
         db,
-        {**row, "status": "posted", "buffer_result": {"threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"]}},
+        {**row, "status": "posted", "buffer_result": {"threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"], "layout": layout}},
     )
     print(f"Published to Threads: {result.get('id')} ({kind})")
     clean_old(db)

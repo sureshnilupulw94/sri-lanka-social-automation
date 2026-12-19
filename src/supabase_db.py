@@ -107,3 +107,16 @@ def log_run(db: Client, bot: str, outcome: str, detail: str = "") -> None:
         db.table("bot_runs").insert({"bot": bot, "outcome": outcome, "detail": detail[:1000]}).execute()
     except Exception as error:
         print(f"Could not log the run: {str(error)[:200]}")
+
+
+def recent_post_details(db: Client, limit: int = 10) -> list[dict]:
+    """The latest posts from both bots (text and stored details), newest first."""
+    result = (
+        db.table("content_items")
+        .select("processed_text, buffer_result, source_platform")
+        .eq("status", "posted")
+        .order("created_at", desc=True)
+        .limit(limit)
+        .execute()
+    )
+    return result.data or []

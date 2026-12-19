@@ -30,19 +30,19 @@ Already posted recently (do NOT pick another story about the same news):
 {recent}
 
 Step 1: choose the ONE candidate most worth posting for people who follow AI, following the brief.
-Skip clickbait, ads, press-release fluff, stock tips, politics and anything not really about AI.
+Skip clickbait, ads, press-release fluff, stock tips, politics, anything not really about AI, and big
+capability claims that only an aggregator reports.
 Step 2: write the post using this format from the brief: {post_format}
-Follow the brief's "Shape of every post": two short paragraphs separated by a blank line, then the credit line.
+Follow the brief's "Every post must" and "Never" lists. Keep the post under 380 characters before the credit line.
 {question_rule}
-Follow every hard rule in the brief. Keep the post under 420 characters. End with: via {{source of the story you picked}}
-Do NOT put a follow line inside the post.
-Step 3: separately, write ONE follow line as described in the brief (creative, tied to this story, mentions @suresh4rl, under 70 characters). The bot adds it only when the post shows a photo.
+Recent posts started like this. Do NOT start the same way or reuse their structure:
+{openings}
+End with: via {{source of the story you picked}}
 
 Reply in exactly this format:
 PICK: <number>
 POST:
 <the post text, line breaks allowed>
-FOLLOW: <the follow line>
 
 If none of the candidates are worth posting, reply with just: SKIP"""
 
@@ -178,16 +178,28 @@ def load_brief() -> str:
         return "Casual, curious AI-news account. Only use facts from the headline. No hashtags."
 
 
-def pick_format(brief: str) -> str:
-    """Choose one bullet from the brief's '## Post formats' section at random."""
+BANNED_NEWS = re.compile(
+    r"(plot twist|translation:|^meanwhile|what happened|why it matters|hot take|game[- ]?changer|buckle up|"
+    r"let that sink in|here's the thing|revolutionary|\bdelve|follow @|@suresh4rl)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def format_name(post_format: str) -> str:
+    return post_format.split(":")[0].strip("* ").strip()
+
+
+def pick_format(brief: str, avoid: str = "") -> str:
+    """Choose one bullet from the brief's formats section at random, never the same as last time."""
     formats, inside = [], False
     for line in brief.splitlines():
         if line.startswith("## "):
-            inside = line.lower().startswith("## post formats")
+            inside = line.lower().startswith(("## post formats", "## formats"))
             continue
         if inside and line.lstrip().startswith("- "):
             formats.append(line.strip()[2:])
-    return random.choice(formats) if formats else "a short hook, what happened, and your take."
+    choices = [f for f in formats if format_name(f) != avoid] or formats
+    return random.choice(choices) if choices else "Take first: your opinion, the fact, then a question."
 
 
 def pick_and_write(
@@ -197,11 +209,13 @@ def pick_and_write(
     recent_titles: list[str],
     gemini_key: str = "",
     use_openrouter: bool = True,
+    openings: list[str] | None = None,
+    last_format: str = "",
 ) -> tuple[int, str, str] | None:
-    """Ask the model to choose a story, draft the post and a follow line. Returns (index, post, follow) or None."""
+    """Ask the model to choose a story and draft the post. Returns (index, post, format name) or None."""
     brief = load_brief()
-    post_format = pick_format(brief)
-    print(f"Format this run: {post_format.split(':')[0]}")
+    post_format = pick_format(brief, avoid=last_format)
+    print(f"Format this run: {format_name(post_format)}")
     listing = "\n".join(f"{n}. {c['title']} ({c['source']})" for n, c in enumerate(candidates, 1))
     recent = "\n".join(f"- {t}" for t in recent_titles) or "- (nothing yet)"
     # About half the posts end paragraph 2 with a question, because replies are the weakest number.
@@ -210,11 +224,22 @@ def pick_and_write(
         if random.random() < 0.5
         else "Do not end with a question this time."
     )
+    opening_list = "\n".join(f"- {o}" for o in (openings or [])[:10]) or "- (none yet)"
     prompt = PICK_PROMPT.format(
-        brief=brief, candidates=listing, recent=recent, post_format=post_format, question_rule=question_rule
+        brief=brief, candidates=listing, recent=recent, post_format=post_format,
+        question_rule=question_rule, openings=opening_list,
     )
-    answer = chat(api_key, model, prompt, max_tokens=600, gemini_key=gemini_key, use_openrouter=use_openrouter)
-    return parse_pick(answer, len(candidates))
+    for attempt in range(2):
+        answer = chat(api_key, model, prompt, max_tokens=600, gemini_key=gemini_key, use_openrouter=use_openrouter)
+        result = parse_pick(answer, len(candidates))
+        if result is None:
+            return None
+        banned = BANNED_NEWS.search(result[1])
+        if not banned:
+            return result[0], result[1], format_name(post_format)
+        print(f"Draft used a banned phrase ({banned.group(0)!r}); asking for a rewrite.")
+        prompt += f"\n\nYour last draft used the banned phrase \"{banned.group(0)}\". Write it again without it."
+    return None
 
 
 def parse_pick(answer: str, count: int) -> tuple[int, str, str] | None:
