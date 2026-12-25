@@ -463,11 +463,12 @@ def write_text(ask, parse, kind: str, facts: str, want_name: bool) -> dict:
     banned = re.compile(r"(follow|like and|repost|comment|game[- ]?changer|plot twist|#)", re.I)
     if data and data.get("hook") and data.get("body") and not banned.search(json.dumps(data)):
         return data
+    key = {"colour palette": "palette", "CSS gradients": "gradients", "icon pack": "icons"}.get(kind, kind)
     fallback = {
         "palette": ("A palette I'd build a dashboard around.", "Pairings, a mock UI, gradients and copy-ready CSS are in the slides."),
         "gradients": ("Four gradients worth saving for your next hero section.", "Each one comes with the CSS, ready to paste."),
         "icons": ("A free icon pack that's actually consistent.", "Open licence, installable in one line, and easy to recolour."),
-    }[kind]
+    }.get(key, ("A free design resource worth bookmarking.", "Everything you need is in the slides."))
     return {"name": "", "hook": fallback[0], "body": fallback[1], "question": ""}
 
 
