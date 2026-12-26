@@ -2,7 +2,7 @@
 
 The card settles in with a gentle zoom, the headline types in, ticks or steps slide and fade in with
 the voice, the number counts up, a thin progress bar runs along the top, and captions show the words
-as they are spoken with the current word highlighted. Frames are drawn with Pillow, encoded by ffmpeg.
+as they are spoken with the current word highlighted. It ends on the follow card. Frames are drawn with Pillow, encoded by ffmpeg.
 """
 
 import os
@@ -14,13 +14,14 @@ import numpy as np
 
 from PIL import Image
 
-from .card import H, W, draw_card, layout
+from .card import H, W, draw_card, follow_slide, layout, theme_of
 
 FPS = 24
 MODEL_DIR = os.getenv("KOKORO_DIR", "models")
 VOICE = os.getenv("KOKORO_VOICE", "am_michael")
 INTRO = 1.0  # seconds of headline animation before the voice starts
-OUTRO = 2.0  # seconds after the voice ends, with the follow bar showing
+OUTRO = 3.2  # seconds after the voice ends: the follow bar slides in, then the follow end card fades in
+END_CARD_AT = 1.0  # seconds after the voice ends when the end card starts fading in
 
 
 def synthesize(script: str) -> tuple[np.ndarray, int, list[tuple[float, float, str]]]:
@@ -88,6 +89,8 @@ def render_video(fields: dict, script: str, out_path: str) -> float:
     # Ticks appear one by one across the middle of the voice-over.
     tick_times = [INTRO + 1.5 + (voice_end - INTRO - 3) * (i + 0.5) / max(n_ticks, 1) for i in range(n_ticks)]
 
+    end_card = follow_slide(theme_of(fields), "tool")
+
     with tempfile.TemporaryDirectory() as tmp:
         wav = os.path.join(tmp, "voice.wav")
         import soundfile as sf
@@ -125,10 +128,16 @@ def render_video(fields: dict, script: str, out_path: str) -> float:
                 "progress": round(min(1.0, t / total) * 200) / 200,
             }
             scale = round(1.0 + 0.05 * (1 - _ease(t / 1.2)), 3)
-            key = tuple(sorted((k, str(v)) for k, v in state.items())) + (scale,)
+            end_p = round(_ease((t - voice_end - END_CARD_AT) / 0.5), 2)
+            if end_p > 0:
+                state["caption"] = None
+            key = tuple(sorted((k, str(v)) for k, v in state.items())) + (scale, end_p)
             if key not in cache:
                 cache.clear()  # states only move forward, so only the latest frame is worth keeping
-                image = draw_card(fields, lay, state).tobytes()
+                card_im = draw_card(fields, lay, state)
+                if end_p > 0:
+                    card_im = Image.blend(card_im, end_card, end_p)
+                image = card_im.tobytes()
                 cache[key] = _zoom(image, scale) if scale > 1.0 else image
             proc.stdin.write(cache[key])
         proc.stdin.close()
