@@ -23,7 +23,7 @@ import requests
 from PIL import Image, ImageDraw
 
 from .brand import contrast, rgb, theme
-from .card import DISPLAY, LEFT, RIGHT, _bar, _frame, _pill, _source, fit, font, wrap
+from .card import DISPLAY, LEFT, RIGHT, _bar, _frame, _pill, _source, fit, follow_slide, font, wrap
 
 PLATFORM = "design"
 DESIGN_BAR = "@suresh4rl · FREE DESIGN RESOURCES FOR DEVS"
@@ -534,6 +534,7 @@ def make_post(db, supabase_url: str, dry_run: bool, kind: str, ask, parse, uploa
         slides = icon_slides(pack, icons, recent_theme)
         ids, url, credit, label = [pack["id"]], pack["url"], f"{pack['name']} via Iconify", pack["prefix"]
 
+    slides.append(follow_slide(neutral("light" if kind == "icons" else "dark"), "design"))
     text = compose(text_data, url, credit)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:30] or kind
