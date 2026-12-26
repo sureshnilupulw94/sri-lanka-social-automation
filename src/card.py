@@ -7,11 +7,12 @@ and the template. The video module calls draw_card() frame by frame with a "stat
 """
 
 import os
+import random
 from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .brand import BAR_TEXT, mix, theme
+from .brand import BAR_TEXT, contrast, mix, theme
 
 W, H = 1080, 1350
 FONT_DIRS = ["/usr/share/fonts/opentype/inter", os.path.join(os.path.dirname(__file__), "..", "assets", "fonts")]
@@ -159,16 +160,36 @@ def _pill(d, t: dict, text: str, page: str = "") -> None:
         d.text((RIGHT - d.textlength(page, font=f), 112), page, font=f, fill=t["muted"])
 
 
-def _bar(d, t: dict, text: str = BAR_TEXT, slide: float = 1.0) -> None:
+def _bar(d, t: dict, text: str = BAR_TEXT, slide: float = 1.0, chip: bool = True) -> None:
+    """The @suresh4rl bar at the bottom of every card, with a Threads-style "+ Follow" button on the right."""
     if slide <= 0:
         return
     offset = int((1 - slide) * 140)
-    d.rounded_rectangle((90, 1170 + offset, W - 90, 1255 + offset), 22, fill=t["bar"])
+    x0, y0, x1, y1 = 90, 1170 + offset, W - 90, 1255 + offset
+    d.rounded_rectangle((x0, y0, x1, y1), 22, fill=t["bar"])
+    right = x1 - 22
+    if chip:
+        cf = font("Inter-Bold.otf", 28)
+        label = "Follow"
+        cw = int(d.textlength(label, font=cf)) + 84
+        cx0 = right - cw
+        d.rounded_rectangle((cx0, y0 + 15, right, y1 - 15), 28, fill=t["bar_text"])
+        px, py = cx0 + 30, (y0 + y1) // 2
+        d.line((px - 9, py, px + 9, py), fill=t["bar"], width=5)
+        d.line((px, py - 9, px, py + 9), fill=t["bar"], width=5)
+        bb = d.textbbox((0, 0), label, font=cf)
+        d.text((cx0 + 52, (y0 + y1) / 2 - (bb[1] + bb[3]) / 2), label, font=cf, fill=t["bar"])
+        right = cx0 - 22
+    left = x0 + 34 if chip else x0 + 30
     ft = font("Inter-Bold.otf", 32)
     text = text[:44]
-    while d.textlength(text, font=ft) > W - 240 and ft.size > 22:
+    while d.textlength(text, font=ft) > right - left and ft.size > 20:
         ft = font("Inter-Bold.otf", ft.size - 2)
-    d.text((W / 2 - d.textlength(text, font=ft) / 2, 1194 + offset), text, font=ft, fill=t["bar_text"])
+    while d.textlength(text, font=ft) > right - left and len(text) > 12:
+        text = text[:-2].rstrip() + "…"
+    bb = d.textbbox((0, 0), text, font=ft)
+    x = left if chip else W / 2 - d.textlength(text, font=ft) / 2
+    d.text((x, (y0 + y1) / 2 - (bb[1] + bb[3]) / 2), text, font=ft, fill=t["bar_text"])
 
 
 def _source(d, t: dict, y: int, source: str, right_note: str = "") -> None:
@@ -381,9 +402,9 @@ def _text_slide(t: dict, pill: str, page: str, title: str, body: str, source: st
 
 def carousel_slides(fields: dict, tool_name: str, body: str, steps: list[str], catch: str,
                     question: str, domain: str) -> list[Image.Image]:
-    """Cover (the chosen template), what it is, how to use it, the honest catch (if any), try it."""
+    """Cover (the chosen template), what it is, how to use it, the honest catch (if any), try it, follow."""
     t = theme_of(fields)
-    total = 4 + (1 if catch else 0)
+    total = 5 + (1 if catch else 0)
     page = lambda n: f"{n} / {total}"
     slides = [draw_card({**fields, "page": page(1), "swipe": "Swipe →"})]
     slides.append(_text_slide(t, "What it is", page(2), tool_name, body, fields.get("source") or ""))
@@ -411,4 +432,77 @@ def carousel_slides(fields: dict, tool_name: str, body: str, steps: list[str], c
         n += 1
     closing = f"Your turn: {question}" if question else "The link is in the post."
     slides.append(_text_slide(t, "Try it", page(n), tool_name, closing, link=domain))
+    slides.append(follow_slide(t, "tool", page(n + 1)))
     return slides
+
+
+# ---------------------------------------------------------------- follow end slide
+
+FOLLOW_COPY = {
+    "tool": {
+        "heads": ["One AI tool a day. No fluff.", "Liked this one? Tomorrow's is better.",
+                  "Don't lose the next one.", "Your daily AI tool drop."],
+        "perks": ["A free AI tool every day", "How to use it in 3 steps", "The honest catch, every time"],
+        "ask": "Reply with a tool I should try next",
+    },
+    "design": {
+        "heads": ["Your daily design drop.", "Save this. Follow for tomorrow's.",
+                  "Free design resources, daily.", "Build prettier, faster."],
+        "perks": ["Palettes with copy-ready CSS", "Gradients you can paste", "Open-licence icon packs"],
+        "ask": "Reply with what I should feature next",
+    },
+}
+
+
+def follow_slide(t: dict, kind: str = "tool", page: str = "", head: str = "") -> Image.Image:
+    """Closing slide: a Threads-style profile card with a big Follow button and what people get."""
+    copy = FOLLOW_COPY.get(kind, FOLLOW_COPY["tool"])
+    head = head or random.choice(copy["heads"])
+    im, d = _frame(t)
+    _pill(d, t, "Before you go", page)
+    y = 200
+    size, lines = fit(d, head.upper(), DISPLAY, RIGHT - LEFT, 2, 92, 56)
+    for line in lines:
+        d.text((LEFT, y), line, font=font(DISPLAY, size), fill=t["head"])
+        y += int(size * 1.1)
+    d.rounded_rectangle((LEFT, y + 24, LEFT + 120, y + 34), 5, fill=t["accent"])
+
+    # Profile card.
+    top = max(y + 80, 500)
+    d.rounded_rectangle((LEFT, top, RIGHT, top + 310), 36, fill=t["panel"])
+    ax, ay, r = LEFT + 100, top + 105, 62
+    d.ellipse((ax - r - 6, ay - r - 6, ax + r + 6, ay + r + 6), fill=t["accent2"])
+    d.ellipse((ax - r, ay - r, ax + r, ay + r), fill=t["accent"])
+    af = font(DISPLAY, 64)
+    bb = d.textbbox((0, 0), "S", font=af)
+    d.text((ax - (bb[0] + bb[2]) / 2, ay - (bb[1] + bb[3]) / 2), "S", font=af, fill=max((t["card"], t["head"]), key=lambda c: contrast(c, t["accent"])))
+    d.text((ax + r + 34, ay - 52), "@suresh4rl", font=font("Inter-Bold.otf", 50), fill=t["head"])
+    d.text((ax + r + 34, ay + 10), "AI enthusiast · daily drops", font=font("Inter-Medium.otf", 30), fill=t["muted"])
+    by0, by1 = top + 200, top + 278
+    d.rounded_rectangle((LEFT + 40, by0, RIGHT - 40, by1), 40, fill=t["head"])
+    bf = font("Inter-Bold.otf", 40)
+    label = "Follow"
+    bw = d.textlength(label, font=bf) + 56
+    bx = W / 2 - bw / 2
+    px, py = bx + 16, (by0 + by1) // 2
+    d.line((px - 13, py, px + 13, py), fill=t["card"], width=7)
+    d.line((px, py - 13, px, py + 13), fill=t["card"], width=7)
+    bb = d.textbbox((0, 0), label, font=bf)
+    d.text((bx + 56, (by0 + by1) / 2 - (bb[1] + bb[3]) / 2), label, font=bf, fill=t["card"])
+    # A tap ripple on the button.
+    tx, ty = RIGHT - 130, by1 - 6
+    for rr, w in ((44, 4), (28, 5)):
+        d.ellipse((tx - rr, ty - rr, tx + rr, ty + rr), outline=t["accent"], width=w)
+    d.ellipse((tx - 12, ty - 12, tx + 12, ty + 12), fill=t["accent"])
+
+    # What they get.
+    pf = font("Inter-SemiBold.otf", 38)
+    py = top + 360
+    for perk in copy["perks"]:
+        if py + 50 > 1140:
+            break
+        _tick_mark(d, LEFT + 18, py + 24, t["accent2"])
+        d.text((LEFT + 62, py), perk, font=pf, fill=t["text"])
+        py += 64
+    _bar(d, t, copy["ask"], chip=False)
+    return im
