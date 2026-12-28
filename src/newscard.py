@@ -49,9 +49,10 @@ def draw_news_card(t: dict, headline: str, source: str, picture: dict | None) ->
         d = ImageDraw.Draw(im)
         d.text((x1 - cw - 30, y1 - 46), picture["credit"], font=cf, fill=(255, 255, 255))
 
-    # Headline in our own words.
-    y = 712
+    # Headline in our own words, centred in the space between the picture and the bar.
     size, lines = fit(d, headline, DISPLAY, RIGHT - LEFT, 4, 70, 44)
+    block = len(lines) * int(size * 1.12) + 92
+    y = max(700, 700 + (1150 - 700 - block) // 2)
     for line in lines:
         d.text((LEFT, y), line, font=font(DISPLAY, size), fill=t["head"])
         y += int(size * 1.12)
