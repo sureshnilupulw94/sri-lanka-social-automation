@@ -1,8 +1,8 @@
 """Agnes AI video clips (free, OpenAI-compatible API) for moving backgrounds.
 
-Optional extra: callers must carry on without a clip if this fails. The public docs only fully cover the
-older agnes-video-v2.0 request format, so this tries the newer and older formats in turn, logs what
-Agnes answers, and looks for the video link wherever it appears in the reply.
+Optional extra: callers must carry on without a clip if this fails. Follows the agnes-video-2.5-flash
+docs (mode "text", size "720P", aspect_ratio, seconds), logs what Agnes answers, and looks for the
+video link wherever it appears in the reply.
 """
 
 import json
@@ -61,32 +61,22 @@ def _find(obj, keys):
     return None
 
 
-def _submit(prompt: str, width: int, height: int, seconds: int, log) -> str:
-    frames = 8 * round(seconds * 24 / 8) + 1  # the older model wants 8n + 1 frames
-    bodies = [
-        {"model": MODEL, "prompt": prompt, "size": f"{width}x{height}", "seconds": str(seconds)},
-        {"model": MODEL, "prompt": prompt, "width": width, "height": height, "num_frames": frames, "frame_rate": 24},
-        {"model": MODEL, "prompt": prompt},
-    ]
-    last = ""
-    for body in bodies:
-        response = requests.post(f"{BASE}/v1/videos", headers=_headers(), json=body, timeout=60)
-        log(f"Agnes submit ({', '.join(k for k in body if k not in ('model', 'prompt')) or 'prompt only'}): "
-            f"HTTP {response.status_code} {_short(response.text)}")
-        if response.status_code in (400, 422):
-            last = response.text
-            continue
-        response.raise_for_status()
-        data = response.json()
-        task = _find(data, ("video_id", "task_id", "id"))
-        if not task:
-            raise RuntimeError(f"Agnes gave no task id: {_short(data)}")
-        return task
-    raise RuntimeError(f"Agnes refused every request format: {_short(last)}")
+def _submit(prompt: str, aspect: str, seconds: int, log) -> str:
+    """Create a text-to-video task (agnes-video-2.5-flash: 720P only, 4 to 12 seconds)."""
+    body = {"model": MODEL, "prompt": prompt, "mode": "text", "seconds": str(max(4, min(12, seconds))),
+            "size": "720P", "aspect_ratio": aspect}
+    response = requests.post(f"{BASE}/v1/videos", headers=_headers(), json=body, timeout=60)
+    log(f"Agnes submit: HTTP {response.status_code} {_short(response.text)}")
+    response.raise_for_status()
+    data = response.json()
+    task = _find(data, ("video_id", "task_id", "id"))
+    if not task:
+        raise RuntimeError(f"Agnes gave no task id: {_short(data)}")
+    return task
 
 
 def _poll(task: str, timeout: int, log) -> str:
-    urls = [f"{BASE}/v1/videos/{task}", f"{BASE}/agnesapi?video_id={task}"]
+    urls = [f"{BASE}/agnesapi?video_id={task}&model_name={MODEL}", f"{BASE}/v1/videos/{task}"]
     start, logged = time.time(), 0
     while time.time() - start < timeout:
         for url in urls:
@@ -116,10 +106,10 @@ def _poll(task: str, timeout: int, log) -> str:
     raise TimeoutError(f"Agnes video not ready after {timeout}s")
 
 
-def make_clip(prompt: str, out_path: str, width: int = 720, height: int = 1280, seconds: int = 5,
+def make_clip(prompt: str, out_path: str, aspect: str = "9:16", seconds: int = 5,
               timeout: int = 480, log=print) -> str:
-    """Generate one clip and save it as MP4. Returns the path. Raises on any failure."""
-    task = _submit(prompt, width, height, seconds, log)
+    """Generate one clip (720P, aspect 9:16, 3:4, 1:1, 4:3, 16:9 or 21:9) and save it as MP4. Raises on failure."""
+    task = _submit(prompt, aspect, seconds, log)
     log(f"Agnes task: {task}")
     link = _poll(task, timeout, log)
     headers = _headers() if link.startswith(BASE) else {}
