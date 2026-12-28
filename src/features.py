@@ -107,7 +107,9 @@ def main() -> None:
     except Exception as error:
         log_run(db, BOT, "error", str(error))
         raise
-    log_run(db, BOT, outcome)
+    from . import llm
+
+    log_run(db, BOT, outcome, f"writer {llm.LAST_WRITER}" if llm.LAST_WRITER else "")
 
 
 def run(db, supabase_url: str) -> str:
@@ -286,10 +288,48 @@ def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)"
         data = _json(answer)
         problems = check(data, facts, kind)
         if not problems:
-            return data
+            wrong = _fact_check(data, facts)
+            if not wrong:
+                return data
+            if attempt == 1:
+                return _drop_wrong(data, wrong)
+            problems = [f'"{s}" is not supported by the facts ({r})' for s, r in wrong]
         print(f"Draft {attempt + 1} failed checks: {'; '.join(problems)}")
         feedback = "Your previous answer had these problems, fix them: " + "; ".join(problems)
     return None
+
+
+def _fact_check(data: dict, facts: str) -> list[tuple[str, str]]:
+    from . import factcheck
+
+    card = data.get("card") or {}
+    draft = "\n".join(str(x) for x in [
+        data.get("hook", ""), data.get("body", ""), *(data.get("steps") or []),
+        f"Honest catch: {data['catch']}" if data.get("catch") else "", data.get("question", ""),
+        card.get("headline", ""), card.get("subline", ""), *(card.get("ticks") or []),
+    ] if x)
+    name = (facts.splitlines() or [""])[0].replace("Name:", "").strip()
+    return factcheck.review(draft, facts, f"{name} AI tool", env("GEMINI_API_KEY"))
+
+
+def _drop_wrong(data: dict, wrong: list[tuple[str, str]]) -> dict | None:
+    """Last attempt still had doubtful sentences: take them out rather than skip the post."""
+    from . import factcheck
+
+    wrong = [(re.sub(r"^honest catch:\s*", "", s, flags=re.IGNORECASE), r) for s, r in wrong]
+    for field in ("body", "catch", "question"):
+        if data.get(field):
+            data[field] = factcheck.drop_sentences(str(data[field]), wrong)
+    bad = " ".join(s for s, _ in wrong).lower()
+    if any(str(data.get(f, ""))[:40].lower() in bad for f in ("hook",)) or not data.get("body"):
+        print("Fact check flagged the hook or emptied the body; skipping this tool.")
+        return None
+    card = data.get("card") or {}
+    kept = [t for t in (card.get("ticks") or []) if str(t)[:30].lower() not in bad]
+    if len(kept) >= 3:
+        card["ticks"] = kept
+    print("Posting with the unsupported sentences removed.")
+    return data
 
 
 def check(data: dict | None, facts: str, kind: str) -> list[str]:
