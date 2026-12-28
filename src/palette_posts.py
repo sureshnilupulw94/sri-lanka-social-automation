@@ -334,8 +334,10 @@ def draw_cards(cs: list, names: list[str]) -> Image.Image:
         if gradient:
             for k, g in enumerate(gradient):
                 gx = x0 + 26 + k * 140
-                text(d, (gx, y1 - 82), f"Color {k + 1}:", mono(17), sub)
-                text(d, (gx, y1 - 54), hexs(g), mono(20), ink)
+                under = tuple(int(v) for v in row[min(gx + 50 - x0, len(row) - 1)])  # the gradient behind this label
+                ink_k = ink_on(under, dark=(20, 20, 22))
+                text(d, (gx, y1 - 82), f"Color {k + 1}:", mono(17), mix(ink_k, under, 0.3))
+                text(d, (gx, y1 - 54), hexs(g), mono(20), ink_k)
             return
         lab, val = mono(17), mono(22)
         if x1 - x0 > 400:
@@ -413,7 +415,7 @@ def words(cs: list, layout: str) -> dict:
     except Exception as error:
         print(f"Palette words fell back to automatic names: {str(error)[:200]}")
         return fallback
-    names = [str(x).strip()[:22] for x in (data.get("names") or [])]
+    names = [" ".join(w[:1].upper() + w[1:] for w in str(x).split())[:22] for x in (data.get("names") or [])]
     roles = [str(x).strip()[:110] for x in (data.get("roles") or [])]
     if len(names) != n or not all(names) or BANNED.search(json.dumps(data)) or not data.get("hook"):
         print("Palette words didn't pass the checks; using automatic names.")
