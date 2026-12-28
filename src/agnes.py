@@ -65,8 +65,15 @@ def _submit(prompt: str, aspect: str, seconds: int, log) -> str:
     """Create a text-to-video task (agnes-video-2.5-flash: 720P only, 4 to 12 seconds)."""
     body = {"model": MODEL, "prompt": prompt, "mode": "text", "seconds": str(max(4, min(12, seconds))),
             "size": "720P", "aspect_ratio": aspect}
-    response = requests.post(f"{BASE}/v1/videos", headers=_headers(), json=body, timeout=60)
-    log(f"Agnes submit: HTTP {response.status_code} {_short(response.text)}")
+    deadline = time.time() + 600
+    while True:
+        response = requests.post(f"{BASE}/v1/videos", headers=_headers(), json=body, timeout=60)
+        log(f"Agnes submit: HTTP {response.status_code} {_short(response.text)}")
+        # The free queue is often full: wait and try again for up to 10 minutes.
+        if response.status_code in (429, 503) and time.time() < deadline:
+            time.sleep(30)
+            continue
+        break
     response.raise_for_status()
     data = response.json()
     task = _find(data, ("video_id", "task_id", "id"))
