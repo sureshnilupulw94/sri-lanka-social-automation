@@ -1,0 +1,43 @@
+name: Agnes clip test
+
+# Test only: makes one Agnes AI background clip and a sample video with it.
+# Never posts to Threads. Run it by hand from the Actions tab.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Optional clip prompt (leave empty for the default abstract tech background)"
+        type: string
+        default: ""
+      palette:
+        description: "Brand palette for the sample card"
+        type: string
+        default: "kraft"
+
+concurrency:
+  group: agnes-test
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-features.txt
+      - name: Install fonts and ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-inter fonts-dejavu-core ffmpeg libcairo2
+      - run: pip install -r requirements-features.txt
+      - name: Make the Agnes clip and the test video
+        run: python -m src.agnes_test
+        env:
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          AGNES_PROMPT: ${{ github.event.inputs.prompt }}
+          AGNES_THEME: ${{ github.event.inputs.palette }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
