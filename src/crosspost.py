@@ -130,7 +130,7 @@ def run(settings, db) -> str:
 
         # Every other post (the rounds without a publisher photo) gets our own branded news card.
         card_url, picture = None, None
-        if not photo_round:
+        if not photo_round or settings.dry_run:  # dry runs always preview the card
             card_url, picture = make_card(settings, db, text, card_line, image_query, story["source"])
 
         if settings.dry_run:
