@@ -86,11 +86,16 @@ def build_video(clip: str, out: str, t: dict, fields: dict) -> None:
         subprocess.run(cmd, check=True)
 
 
+def _hex(colour) -> str:
+    return colour if isinstance(colour, str) else "#%02x%02x%02x" % tuple(colour[:3])
+
+
 def main() -> None:
     t = theme(os.getenv("AGNES_THEME", "kraft"), "dark")
     prompt = os.getenv("AGNES_PROMPT", "").strip() or (
         "Slow cinematic camera drift through an abstract field of glowing data lines and soft light particles, "
-        f"colours {t['accent']} and {t['accent2']} on a deep {t['outer']} background, shallow depth of field, "
+        f"colours {_hex(t['accent'])} and {_hex(t['accent2'])} on a deep {_hex(t['outer'])} background, "
+        "shallow depth of field, "
         "calm and smooth, seamless motion, no text, no logos, no people")
     fields = dict(headline="Clone any voice in 600+ languages", subline="Free on Hugging Face",
                   ticks=["Runs in your browser", "No sign-up needed", "Export WAV in one click"],
@@ -102,7 +107,7 @@ def main() -> None:
     db = get_client(url, os.environ["SUPABASE_SERVICE_ROLE_KEY"])
     with tempfile.TemporaryDirectory() as tmp:
         clip, out = os.path.join(tmp, "clip.mp4"), os.path.join(tmp, "test.mp4")
-        make_clip(prompt, clip)
+        make_clip(prompt, clip, aspect="3:4")
         probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height,duration",
                                 "-of", "csv=p=0", clip], capture_output=True, text=True)
         print(f"Clip size and length: {probe.stdout.strip()}")
