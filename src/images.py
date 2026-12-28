@@ -1,6 +1,6 @@
 """Pictures for news cards, first source that works:
 
-1. Pexels stock photo (PEXELS_API_KEY), credited to the photographer.
+1. Pixabay stock photo (PIXABAY_API_KEY), downloaded and credited to the photographer.
 2. Cloudflare Workers AI, FLUX.1 schnell (CF_ACCOUNT_ID + CF_API_TOKEN), labelled as AI-made.
 3. Pollinations (no key), labelled as AI-made.
 Returns None when all fail; the card then uses a plain theme background. Never the publisher's photo.
@@ -28,18 +28,19 @@ def _open(data: bytes) -> Image.Image | None:
         return None
 
 
-def pexels(query: str) -> dict | None:
-    key = os.getenv("PEXELS_API_KEY", "").strip()
+def pixabay(query: str) -> dict | None:
+    key = os.getenv("PIXABAY_API_KEY", "").strip()
     if not key or not query:
         return None
-    response = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": key},
-                            params={"query": query, "per_page": 5, "orientation": "landscape"}, timeout=20)
+    response = requests.get("https://pixabay.com/api/", params={
+        "key": key, "q": query[:100], "image_type": "photo", "orientation": "horizontal",
+        "safesearch": "true", "per_page": 5, "min_width": 1000}, timeout=20)
     response.raise_for_status()
-    for photo in response.json().get("photos", []):
-        data = requests.get(photo["src"]["large"], headers=UA, timeout=30).content
+    for hit in response.json().get("hits", []):
+        data = requests.get(hit.get("largeImageURL") or hit["webformatURL"], headers=UA, timeout=30).content
         im = _open(data)
         if im:
-            return {"image": im, "credit": f"Photo: {photo['photographer']} / Pexels", "ai": False, "source": "pexels"}
+            return {"image": im, "credit": f"Photo: {hit.get('user', 'Pixabay')} / Pixabay", "ai": False, "source": "pixabay"}
     return None
 
 
@@ -70,7 +71,7 @@ def picture_for(query: str) -> dict | None:
     if not query:
         return None
     prompt = f"{query}, {AI_STYLE}"
-    for name, call, arg in (("Pexels", pexels, query), ("Cloudflare FLUX", cloudflare, prompt),
+    for name, call, arg in (("Pixabay", pixabay, query), ("Cloudflare FLUX", cloudflare, prompt),
                             ("Pollinations", pollinations, prompt)):
         try:
             found = call(arg)
