@@ -1,7 +1,13 @@
 """Every run: read the news feeds, pick the best new AI story, write it in the brief's style, and post it to Threads."""
 
+import random
 import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
 
+from . import llm
+from .brand import PALETTES, theme
 from .hooks import add_follow_line as add_hook, follow_line
 from .ai import free_requests_left, pick_and_write
 from .config import load_settings
@@ -17,7 +23,8 @@ from .supabase_db import (
     recent_posts,
     recent_titles,
 )
-from .threads_api import publish_text
+from .storage import upload
+from .threads_api import publish_media, publish_text
 from .token_store import current_threads_token
 
 CANDIDATES_PER_RUN = 15
@@ -36,7 +43,7 @@ def main() -> None:
     except Exception as error:
         log_run(db, BOT, "error", str(error))
         raise
-    log_run(db, BOT, outcome)
+    log_run(db, BOT, outcome, f"writer {llm.LAST_WRITER}" if llm.LAST_WRITER else "")
 
 
 def run(settings, db) -> str:
@@ -105,7 +112,7 @@ def run(settings, db) -> str:
             print("Nothing worth posting this run (model chose SKIP).")
             break
 
-        index, text, post_format = choice
+        index, text, post_format, image_query, card_line = choice
         story = candidates[index]
         print(f"Picked: {story['title']} ({story['source']})")
         print(f"Post: {text}")
@@ -121,12 +128,21 @@ def run(settings, db) -> str:
             "processed_text": text,
         }
 
+        # Every other post (the rounds without a publisher photo) gets our own branded news card.
+        card_url, picture = None, None
+        if not photo_round:
+            card_url, picture = make_card(settings, db, text, card_line, image_query, story["source"])
+
         if settings.dry_run:
             print("DRY RUN: not publishing and not saving.")
             return "dry_run"
 
         try:
-            result = publish_text(threads_token, settings.threads_user_id, text, link, topic_tag=topic_for_today(db))
+            if card_url:
+                result = publish_media(threads_token, settings.threads_user_id, text, image_url=card_url,
+                                       topic_tag=topic_for_today(db), made_with_ai=bool(picture and picture["ai"]))
+            else:
+                result = publish_text(threads_token, settings.threads_user_id, text, link, topic_tag=topic_for_today(db))
         except Exception as error:  # record the failure so the same story is not retried forever
             insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error)[:1000]}})
             raise
@@ -136,7 +152,9 @@ def run(settings, db) -> str:
             {
                 **row,
                 "status": "posted",
-                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link, "format": post_format},
+                "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link,
+                                  "format": post_format, "writer": llm.LAST_WRITER, "card": bool(card_url),
+                                  "picture": (picture or {}).get("source", "none") if card_url else None},
             },
         )
         print(f"Published to Threads: {result.get('id')}")
@@ -169,6 +187,31 @@ def add_source_link(text: str, source: str, link: str) -> str:
     if "news.google.com" in link:
         return f"{body}\n\nSource: {source}"
     return f"{body}\n\nSource: {source}\n{link}"
+
+
+def make_card(settings, db, text: str, card_line: str, image_query: str, source: str) -> tuple[str | None, dict | None]:
+    """Draw and upload the news card. Any failure returns (None, None) so the post goes out as text."""
+    try:
+        from .images import picture_for
+        from .newscard import card_headline, draw_news_card
+
+        picture = picture_for(image_query or card_line)
+        palette = random.choice(list(PALETTES))
+        mode = random.choice(["light", "dark"])
+        headline = card_headline(card_line, text)
+        print(f"News card: {headline!r}, theme {palette} ({mode})")
+        im = draw_news_card(theme(palette, mode), headline, source, picture)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+        folder = "dryrun" if settings.dry_run else "cards"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "news.png"
+            im.save(path)
+            url = upload(db, settings.supabase_url, f"{folder}/{stamp}-news.png", path.read_bytes(), "image/png")
+        print(f"News card: {url}")
+        return url, picture
+    except Exception as error:
+        print(f"News card failed, posting as text: {str(error)[:300]}")
+        return None, None
 
 
 def topic_for_today(db) -> str:
