@@ -30,7 +30,8 @@ Evidence (the source facts, then web search excerpts):
 
 Find sentences in the draft that the evidence contradicts, or that state specific facts (numbers, names,
 prices, dates, what a product does or doesn't do, a "catch") the evidence does not support.
-Opinions, questions and general reactions are fine. Read AI words in their AI sense: a "token" is a unit
+Only flag clear errors or invented specifics; do not flag small wording or tense differences
+(for example "will reach" vs "reached") or reasonable summaries. Opinions, questions and general reactions are fine. Read AI words in their AI sense: a "token" is a unit
 of text a model processes, not cryptocurrency, unless the evidence says crypto.
 
 Reply with exactly PASS if nothing is wrong. Otherwise reply with one line per problem:
