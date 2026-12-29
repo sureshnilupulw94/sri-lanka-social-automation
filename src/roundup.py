@@ -107,7 +107,9 @@ def write(topic: str, repos: list[dict]) -> dict:
         return fallback
     if re.search(r"follow|game[- ]?changer|revolutionary|#\w", json.dumps(data), re.I):
         return fallback
-    return {"title": str(data["title"])[:48], "hook": str(data["hook"])[:110], "uses": uses}
+    fix_ai = lambda x: re.sub(r"\bai\b", "AI", str(x))  # the writer sometimes lowercases AI
+    hook = fix_ai(data["hook"])[:110]
+    return {"title": fix_ai(data["title"])[:48], "hook": hook[0].upper() + hook[1:], "uses": uses}
 
 
 def cover(t: dict, n: int, title: str, page: str) -> Image.Image:
