@@ -62,6 +62,10 @@ like or repost (the bot adds that line).
 Tool or topic: {tool}
 Tip shape: {shape}
 {hook_rule}
+Rules for the steps: each step is something the reader can do right now (a command to run, a setting to change,
+words to type, a file to add). Never "open the docs", "read the guide", "check the README", "select the technique"
+or where the tool was found. Teach the trick itself, so someone who never clicks the link still learns it.
+For a prompt tip, put the full ready-to-copy prompt in "terminal" and use the steps for when and how to use it.
 Facts:
 {facts}
 
@@ -138,7 +142,7 @@ def pick_subject(db, number: int, shape: str, recent: list[dict]) -> dict | None
             return {"tool": topic, "facts": f"Free open-source repos for {topic}:\n{facts}",
                     "link": repos[0]["url"], "doc": f"topic:{topic}"}
 
-    if number % 2 == 0 or shape in ("prompt_of_the_day",):
+    if number % 3 != 0 or shape in ("prompt_of_the_day",):  # two in three tips come from well-known tools' docs
         docs = [d for d in TIP_DOCS if used_today.get(d[0], 0) < 2 and f"{d[1]}/{d[2]}" not in recent_docs]
         if shape == "prompt_of_the_day":
             docs = [d for d in docs if "rompt" in d[0] or "Cookbook" in d[0]] or docs
@@ -154,15 +158,20 @@ def pick_subject(db, number: int, shape: str, recent: list[dict]) -> dict | None
     from .tools_sources import details, gather
 
     try:
-        pool = [c for c in gather() if ghfacts.repo_of(c["url"]) and used_today.get(c["name"], 0) < 2]
+        pool = [c for c in gather() if ghfacts.repo_of(c["url"]) and used_today.get(c["name"], 0) < 2
+                and c["source"] != "Hugging Face Daily Papers"]  # research code makes poor everyday tips
     except Exception as error:
         print(f"Tool sources failed: {str(error)[:150]}")
         pool = []
     random.shuffle(pool)
-    for item in pool[:8]:
+    for item in pool[:10]:
+        gh = ghfacts.facts(ghfacts.repo_of(item["url"]))
+        if not gh or gh["stars"] < 2000 or gh["archived"]:  # tips are about tools people already use
+            continue
         facts = details(item)
         if len(facts) > 800:
-            return {"tool": item["name"].split("/")[-1], "facts": facts, "link": item["url"], "doc": item["url"]}
+            return {"tool": item["name"].split("/")[-1], "facts": ghfacts.facts_text(gh) + "\n\n" + facts,
+                    "link": item["url"], "doc": item["url"]}
     return None
 
 
@@ -208,20 +217,26 @@ def check(data, facts: str) -> list[str]:
     text = json.dumps({k: data.get(k) for k in ("headline", "hook", "steps", "resources", "terminal", "question")})
     if BANNED.search(text):
         problems.append(f"banned phrase: {BANNED.search(text).group(0)}")
-    fact_numbers = set(re.findall(r"\d+(?:\.\d+)?", facts.replace(",", "")))
+    norm = lambda x: x.lstrip("0") or "0"
+    fact_numbers = {norm(n) for n in re.findall(r"\d+(?:\.\d+)?", facts.replace(",", ""))}
     for n in re.findall(r"\d+(?:\.\d+)?", text.replace(",", "")):
-        if n not in fact_numbers and n not in {"1", "2", "3", "4", "5"}:
+        if norm(n) not in fact_numbers and norm(n) not in {"0", "1", "2", "3", "4", "5"}:
             problems.append(f"the number {n} is not in the facts")
             break
     data["steps"] = steps[:5]
     return problems
 
 
-def caption(data: dict, number: int, link: str, line: str) -> str:
+def caption(data: dict, number: int, link: str, line: str, shape: str = "") -> str:
+    show_code = shape in ("prompt_of_the_day", "hidden_setting") and data.get("terminal")
+
     def build(k: int, with_question: bool, with_resources: bool) -> str:
         clean = [re.sub(r"^[0-9]+[.)]\s*", "", x) for x in data["steps"][:k]]
         steps = "\n".join(f"{i}. {x}" for i, x in enumerate(clean, 1))
-        parts = [data["hook"].strip(), steps]
+        parts = [data["hook"].strip()]
+        if show_code:
+            parts.append(("Copy this prompt:\n" if shape == "prompt_of_the_day" else "Try this:\n") + str(data["terminal"]).strip())
+        parts.append(steps)
         if with_resources and data.get("resources"):
             parts.append(f"Resources: {str(data['resources']).strip()}")
         if with_question and data.get("question"):
@@ -229,7 +244,8 @@ def caption(data: dict, number: int, link: str, line: str) -> str:
         parts.append(line)
         return "\n\n".join(parts) + f"\n\n{link}"
 
-    for k, q, r in ((5, True, True), (5, False, True), (4, False, True), (4, False, False), (3, False, False)):
+    for k, q, r in ((5, True, True), (5, False, True), (4, False, True), (4, False, False), (3, False, False),
+                    (2, False, False)):
         text = build(min(k, len(data["steps"])), q, r)
         if len(text) <= 498:
             return text
@@ -297,7 +313,7 @@ def run(db, supabase_url: str) -> str:
 
     texts = [r.get("processed_text") or "" for r in recent_post_details(db, 15)] if db else []
     line = follow_line("tip", texts, data["hook"], number)
-    text = caption(data, number, subject["link"], line)
+    text = caption(data, number, subject["link"], line, shape)
     print(f"Style {style}, palette {palette}. Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     folder = "dryrun" if dry_run else "cards"
