@@ -41,10 +41,10 @@ TIP_DOCS = [
     ("ComfyUI", "comfyanonymous/ComfyUI", "README.md"),
     ("whisper.cpp", "ggml-org/whisper.cpp", "README.md"),
     ("llama.cpp", "ggml-org/llama.cpp", "README.md"),
-    ("Prompt Engineering Guide", "dair-ai/Prompt-Engineering-Guide", "README.md"),
-    ("Anthropic prompt tutorial", "anthropics/prompt-eng-interactive-tutorial", "README.md"),
-    ("OpenAI Cookbook", "openai/openai-cookbook", "README.md"),
-]
+] + [("Prompt Engineering Guide", "dair-ai/Prompt-Engineering-Guide", f"pages/{page}.en.mdx") for page in (
+    "techniques/cot", "techniques/fewshot", "techniques/zeroshot", "techniques/tot", "techniques/react",
+    "techniques/consistency", "techniques/prompt_chaining", "techniques/knowledge", "introduction/tips",
+    "introduction/examples")]
 
 SHAPES = {
     "how_to": ("How to [result] with [tool], in 3 steps.", ("outcome", "problem_first", "save_you_from"), "solid"),
@@ -145,7 +145,7 @@ def pick_subject(db, number: int, shape: str, recent: list[dict]) -> dict | None
     if number % 3 != 0 or shape in ("prompt_of_the_day",):  # two in three tips come from well-known tools' docs
         docs = [d for d in TIP_DOCS if used_today.get(d[0], 0) < 2 and f"{d[1]}/{d[2]}" not in recent_docs]
         if shape == "prompt_of_the_day":
-            docs = [d for d in docs if "rompt" in d[0] or "Cookbook" in d[0]] or docs
+            docs = [d for d in docs if "rompt" in d[0]] or docs
         random.shuffle(docs)
         for tool, repo, path in docs:
             text = _raw(repo, path)
@@ -191,7 +191,7 @@ def write(subject: dict, shape: str, hook: str) -> dict | None:
         except Exception as error:
             print(f"Tip writer failed: {str(error)[:200]}")
             return None
-        problems = check(data, subject["facts"])
+        problems = check(data, subject["facts"], shape)
         if not problems:
             draft = "\n".join([data["hook"], *data["steps"], data.get("terminal", ""), data.get("question", "")])
             wrong = factcheck.review(draft, subject["facts"], f"{subject['tool']} AI tip", env("GEMINI_API_KEY"))
@@ -203,10 +203,12 @@ def write(subject: dict, shape: str, hook: str) -> dict | None:
     return None
 
 
-def check(data, facts: str) -> list[str]:
+def check(data, facts: str, shape: str = "") -> list[str]:
     if not isinstance(data, dict):
         return ["not valid JSON"]
     problems = []
+    if shape in ("prompt_of_the_day", "hidden_setting") and len(str(data.get("terminal") or "").strip()) < 25:
+        problems.append('put the exact, ready-to-copy prompt or command in "terminal"')
     steps = [str(s).strip() for s in (data.get("steps") or []) if str(s).strip()]
     if not data.get("hook") or not data.get("headline") or len(steps) < 3:
         problems.append("hook, headline and 3-5 steps are required")
@@ -315,7 +317,7 @@ def run(db, supabase_url: str) -> str:
     line = follow_line("tip", texts, data["hook"], number)
     text = caption(data, number, subject["link"], line, shape)
     print(f"Style {style}, palette {palette}. Post text:\n{text}\n")
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = "dryrun" if dry_run else "cards"
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "tip.png"
