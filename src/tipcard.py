@@ -51,6 +51,9 @@ def _footer(d, ink, chip_bg, chip_ink, line: str) -> None:
 
 def _headline(d, text: str, top: int, bottom: int, ink, accent=None, accent_word: str = "") -> None:
     size, lines = fit(d, text.upper(), DISPLAY, W - 2 * PAD, 5, 150, 70)
+    while size > 56 and int(size * 1.04) * len(lines) > bottom - top:  # keep clear of the footer
+        size -= 6
+        lines = wrap(d, text.upper(), font(DISPLAY, size), W - 2 * PAD)
     lh = int(size * 1.04)
     y = top + max(0, (bottom - top - lh * len(lines)) // 2)
     for line in lines:
