@@ -23,16 +23,21 @@ LINES = {
         "Reply with what you'd do here. And follow {h} for more AI news with context.",
     ],
     "tool": [
-        "Follow {h} for one useful AI tool a day. Tried it? Tell me how it went.",
-        "I share a tool like this every day on {h}. Follow along and reply with your favourite.",
-        "Follow {h} for AI tools that are actually worth trying, and tell me what you'd use this for.",
-        "Got a tool I should look at next? Reply below, and follow {h} for daily picks.",
-        "More tools like this daily on {h}. Follow and tell me if it earns a place in your stack.",
-        "Follow {h} so you don't miss the next one. What would you build with this?",
-        "If you've used this, reply with your honest take. Follow {h} for more tools like it.",
-        "Follow {h} for free AI tools and how-tos. What's one tool you can't work without?",
-        "Saving you the search: follow {h} for a new tool every day. Reply if you try this one.",
-        "Follow {h} for practical AI tools, no fluff. Tell me what you'd pair this with.",
+        "I post one AI tool like this every day. Follow {h} so tomorrow's shows up in your feed.",
+        "Part of a daily series: one free AI tool a day on {h}. Follow so you don't miss the next.",
+        "Follow {h} for one useful AI tool a day. Tried this one? Tell me how it went.",
+        "Tomorrow's tool is already lined up. Follow {h} so it finds you, and reply with your pick.",
+        "I test a new AI tool every day so you don't have to. Follow {h} for the next one.",
+        "Got a tool I should cover next? Reply below, and follow {h} for the daily drop.",
+        "One AI tool a day, the honest version. Follow {h} and tell me if this earns a spot in your stack.",
+        "Follow {h} so tomorrow's free AI tool lands in your feed. What would you pair this with?",
+    ],
+    "tip": [
+        "AI tip #{n}. I post one every few hours; follow {h} so the next one finds you.",
+        "That's AI tip #{n}. Follow {h} for the next one, and reply with your own trick.",
+        "AI tip #{n} of a daily series. Follow {h} so you don't miss tomorrow's.",
+        "Save this, and follow {h} for AI tip #{m}. Got a better way? Reply below.",
+        "AI tip #{n}. Follow {h} for practical AI tricks all day, no fluff.",
     ],
     "design": [
         "Follow {h} for free design resources for developers. Would you use this? Tell me below.",
@@ -49,12 +54,12 @@ LINES = {
 }
 
 
-def follow_line(kind: str, recent_texts: list[str], text: str = "") -> str:
+def follow_line(kind: str, recent_texts: list[str], text: str = "", number: int = 0) -> str:
     """A follow-and-reply line for this kind of post that none of the recent posts used.
 
     If the post already asks a question, pick a line that doesn't ask another one.
     """
-    pool = [line.format(h=HANDLE) for line in LINES.get(kind, LINES["tool"])]
+    pool = [line.format(h=HANDLE, n=number, m=number + 1) for line in LINES.get(kind, LINES["tool"])]
     recent = "\n".join(recent_texts)
     fresh = [line for line in pool if line not in recent] or pool
     if "?" in text.split("\n\nSource:")[0].split("\n\nTry it:")[0]:

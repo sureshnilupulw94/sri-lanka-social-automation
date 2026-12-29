@@ -28,6 +28,7 @@ from .card import DISPLAY, LEFT, RIGHT, _bar, _frame, _pill, _source, fit, follo
 PLATFORM = "design"
 DESIGN_BAR = "@suresh4rl · FREE DESIGN RESOURCES FOR DEVS"
 TYPES = ("palette", "gradients", "icons")
+ROTATION = ("gradients", "icons")
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; suresh4rl-design-bot/1.0)"}
 OPEN_LICENCES = {"MIT", "Apache-2.0", "ISC", "CC-BY-4.0", "CC-BY-3.0", "CC-BY-SA-4.0", "OFL-1.1", "CC0-1.0",
                  "BSD-3-Clause", "BSD-2-Clause", "Unlicense"}
@@ -484,7 +485,8 @@ def compose(data: dict, url: str, credit: str) -> str:
 def design_type_for_now(hours: tuple[int, ...]) -> str:
     now = datetime.now(timezone.utc)
     slot = sorted(hours).index(now.hour) if now.hour in hours else 0
-    return TYPES[(now.timetuple().tm_yday + slot) % len(TYPES)]
+    rotation = ROTATION  # palettes now have their own bot (src/palette_posts.py)
+    return rotation[(now.timetuple().tm_yday + slot) % len(rotation)]
 
 
 def make_post(db, supabase_url: str, dry_run: bool, kind: str, ask, parse, upload, existing_source_ids,

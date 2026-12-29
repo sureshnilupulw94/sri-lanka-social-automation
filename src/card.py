@@ -401,16 +401,20 @@ def _text_slide(t: dict, pill: str, page: str, title: str, body: str, source: st
 
 
 def carousel_slides(fields: dict, tool_name: str, body: str, steps: list[str], catch: str,
-                    question: str, domain: str) -> list[Image.Image]:
-    """Cover (the chosen template), what it is, how to use it, the honest catch (if any), try it, follow."""
+                    question: str, domain: str, gh: dict | None = None, command: str = "",
+                    preview=None, teaser: str = "") -> list[Image.Image]:
+    """Cover, what it is, the proof (GitHub numbers), how to use it, the honest catch (if any),
+    try it (the install command when there is one), the repo's GitHub card, then follow."""
     t = theme_of(fields)
-    total = 5 + (1 if catch else 0)
+    total = 5 + (1 if catch else 0) + (1 if gh else 0) + (1 if preview is not None else 0)
     page = lambda n: f"{n} / {total}"
     slides = [draw_card({**fields, "page": page(1), "swipe": "Swipe →"})]
     slides.append(_text_slide(t, "What it is", page(2), tool_name, body, fields.get("source") or ""))
+    if gh:
+        slides.append(proof_slide(t, page(len(slides) + 1), gh))
 
     im, d = _frame(t)
-    _pill(d, t, "How to use it", page(3))
+    _pill(d, t, "How to use it", page(len(slides) + 1))
     size, lines = fit(d, f"IN {len(steps[:3])} STEPS", DISPLAY, RIGHT - LEFT, 1, 88, 60)
     d.text((LEFT, 200), lines[0], font=font(DISPLAY, size), fill=t["head"])
     d.rounded_rectangle((LEFT, 200 + size + 30, LEFT + 120, 210 + size + 30), 5, fill=t["accent"])
@@ -426,22 +430,125 @@ def carousel_slides(fields: dict, tool_name: str, body: str, steps: list[str], c
     _bar(d, t)
     slides.append(im)
 
-    n = 4
     if catch:
-        slides.append(_text_slide(t, "The honest catch", page(n), "Worth knowing", catch))
-        n += 1
+        slides.append(_text_slide(t, "The honest catch", page(len(slides) + 1), "Worth knowing", catch))
     closing = f"Your turn: {question}" if question else "The link is in the post."
-    slides.append(_text_slide(t, "Try it", page(n), tool_name, closing, link=domain))
-    slides.append(follow_slide(t, "tool", page(n + 1)))
+    if command:
+        slides.append(install_slide(t, page(len(slides) + 1), tool_name, command, closing))
+    else:
+        slides.append(_text_slide(t, "Try it", page(len(slides) + 1), tool_name, closing, link=domain))
+    if preview is not None:
+        slides.append(preview_slide(t, page(len(slides) + 1), preview, gh["full_name"] if gh else domain))
+    slides.append(follow_slide(t, "tool", page(len(slides) + 1), head=teaser))
     return slides
+
+
+def _short(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M".replace(".0M", "M")
+    if n >= 1000:
+        return f"{n / 1000:.1f}k".replace(".0k", "k")
+    return str(n)
+
+
+def proof_slide(t: dict, page: str, gh: dict) -> Image.Image:
+    """Four big number tiles from GitHub: stars, licence, latest release (or last update), language."""
+    from datetime import datetime
+
+    def when(iso: str) -> str:
+        try:
+            return datetime.strptime(iso, "%Y-%m-%d").strftime("%b %Y")
+        except ValueError:
+            return ""
+
+    tiles = [(_short(gh["stars"]), "GitHub stars")]
+    tiles.append((gh["licence"] or "Open", "Licence" if gh["licence"] else "Source"))
+    if gh.get("release") and when(gh.get("release_date", "")):
+        tiles.append((when(gh["release_date"]), f"Latest release {gh['release'][:12]}"))
+    elif when(gh.get("pushed", "")):
+        tiles.append((when(gh["pushed"]), "Last updated"))
+    tiles.append((gh["language"] or _short(gh["forks"]), "Main language" if gh["language"] else "Forks"))
+    im, d = _frame(t)
+    _pill(d, t, "The proof", page)
+    size, lines = fit(d, "BY THE NUMBERS", DISPLAY, RIGHT - LEFT, 1, 88, 60)
+    d.text((LEFT, 200), lines[0], font=font(DISPLAY, size), fill=t["head"])
+    d.rounded_rectangle((LEFT, 200 + size + 30, LEFT + 120, 210 + size + 30), 5, fill=t["accent"])
+    gap, top = 30, 200 + size + 90
+    tw, th = (RIGHT - LEFT - gap) // 2, 300
+    for i, (value, label) in enumerate(tiles[:4]):
+        x = LEFT + (i % 2) * (tw + gap)
+        y = top + (i // 2) * (th + gap)
+        d.rounded_rectangle((x, y, x + tw, y + th), 32, fill=t["panel"])
+        vs, vl = fit(d, value, DISPLAY, tw - 70, 1, 110, 44)
+        d.text((x + 36, y + 50), vl[0], font=font(DISPLAY, vs), fill=t["accent"] if i == 0 else t["head"])
+        lf = font("Inter-SemiBold.otf", 30)
+        d.text((x + 36, y + th - 80), label[:24], font=lf, fill=t["muted"])
+    _source(d, t, 1110, f"github.com/{gh['full_name']}")
+    _bar(d, t)
+    return im
+
+
+def install_slide(t: dict, page: str, tool_name: str, command: str, closing: str) -> Image.Image:
+    """Try it: the real install or run command in a terminal panel."""
+    im, d = _frame(t)
+    _pill(d, t, "Try it", page)
+    size, lines = fit(d, tool_name.upper(), DISPLAY, RIGHT - LEFT, 2, 88, 52)
+    y = 200
+    for line in lines:
+        d.text((LEFT, y), line, font=font(DISPLAY, size), fill=t["head"])
+        y += int(size * 1.1)
+    d.rounded_rectangle((LEFT, y + 24, LEFT + 120, y + 34), 5, fill=t["accent"])
+    y += 100
+    term_bg, term_text = (17, 19, 24), (232, 236, 241)
+    mono_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    mf = ImageFont.truetype(mono_path, 34) if os.path.exists(mono_path) else font("Inter-Medium.otf", 34)
+    cmd_lines = wrap(d, command, mf, RIGHT - LEFT - 110)[:4]
+    box_h = 110 + 52 * len(cmd_lines) + 40
+    d.rounded_rectangle((LEFT, y, RIGHT, y + box_h), 28, fill=term_bg)
+    for k, c in enumerate(((255, 95, 86), (255, 189, 46), (39, 201, 63))):
+        d.ellipse((LEFT + 34 + k * 40, y + 32, LEFT + 58 + k * 40, y + 56), fill=c)
+    cy = y + 100
+    for k, line in enumerate(cmd_lines):
+        prefix = "$ " if k == 0 else "  "
+        d.text((LEFT + 40, cy), prefix + line, font=mf, fill=term_text)
+        cy += 52
+    y += box_h + 60
+    size, lines = fit(d, closing, DISPLAY_SEMI, RIGHT - LEFT, 3, 56, 36)
+    for line in lines:
+        d.text((LEFT, y), line, font=font(DISPLAY_SEMI, size), fill=t["text"])
+        y += int(size * 1.3)
+    d.text((LEFT, 1110), "Link in the post", font=font("Inter-Medium.otf", 26), fill=t["muted"])
+    _bar(d, t)
+    return im
+
+
+def preview_slide(t: dict, page: str, preview: Image.Image, label: str) -> Image.Image:
+    """The repo's own GitHub card, framed: the same picture people see when the link is shared."""
+    im, d = _frame(t)
+    _pill(d, t, "On GitHub", page)
+    size, lines = fit(d, "SEE IT ON GITHUB", DISPLAY, RIGHT - LEFT, 1, 88, 56)
+    d.text((LEFT, 200), lines[0], font=font(DISPLAY, size), fill=t["head"])
+    d.rounded_rectangle((LEFT, 200 + size + 30, LEFT + 120, 210 + size + 30), 5, fill=t["accent"])
+    box_w = RIGHT - LEFT
+    pic = preview.copy()
+    pic.thumbnail((box_w, int(box_w * 0.6)))
+    top = 200 + size + 110
+    d.rounded_rectangle((LEFT - 6, top - 6, LEFT + pic.width + 6, top + pic.height + 6), 30, fill=t["panel"])
+    mask = Image.new("L", pic.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, pic.width - 1, pic.height - 1), 24, fill=255)
+    im.paste(pic, (LEFT, top), mask)
+    lf = font("Inter-SemiBold.otf", 34)
+    d.text((LEFT, top + pic.height + 50), f"github.com/{label}"[:44], font=lf, fill=t["accent"])
+    _bar(d, t)
+    return im
 
 
 # ---------------------------------------------------------------- follow end slide
 
 FOLLOW_COPY = {
     "tool": {
-        "heads": ["One AI tool a day. No fluff.", "Liked this one? Tomorrow's is better.",
-                  "Don't lose the next one.", "Your daily AI tool drop."],
+        "heads": ["Follow so tomorrow's tool finds you.", "Tomorrow: another free AI tool.",
+                  "Part of a daily series. Don't miss the next.", "Your daily AI tool drop."],
         "perks": ["A free AI tool every day", "How to use it in 3 steps", "The honest catch, every time"],
         "ask": "Reply with a tool I should try next",
     },

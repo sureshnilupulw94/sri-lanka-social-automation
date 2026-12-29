@@ -6,6 +6,7 @@ new AI projects gaining stars on GitHub, and Product Hunt launches.
 """
 
 import html
+import json
 import os
 import re
 import time
@@ -237,7 +238,70 @@ def tldr_launches() -> list[dict]:
     return items
 
 
-SOURCES = [future_tools, heres_my_ai, github_trending, hugging_face_spaces, tldr_launches, hacker_news, github_new_repos, product_hunt]
+def trendshift() -> list[dict]:
+    """Trendshift's daily list: repos ranked by momentum (stars plus the discussion around them)."""
+    page = _get("https://trendshift.io/").text
+    items, seen = [], set()
+    for rank, match in enumerate(re.finditer(r'href="(?:https://trendshift\.io)?/repositories/(\d+)"', page)):
+        window = _strip_html(page[match.end(): match.end() + 600])
+        name = re.search(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b", window)
+        if not name or name.group(1).lower() in seen:
+            continue
+        repo = name.group(1)
+        seen.add(repo.lower())
+        if not AI_WORDS.search(window[:400]):
+            continue
+        items.append({
+            "id": f"gh:{repo.lower()}", "name": repo, "url": f"https://github.com/{repo}",
+            "description": window[window.find(repo) + len(repo):400].strip(" >"), "source": "Trendshift",
+            "score": max(0, 100 - rank), "readme": f"https://raw.githubusercontent.com/{repo}/HEAD/README.md",
+        })
+        if len(items) >= 15:
+            break
+    return items
+
+
+def hf_daily_papers() -> list[dict]:
+    """Today's upvoted papers on Hugging Face that ship a GitHub repo (research you can actually run)."""
+    data = _get("https://huggingface.co/api/daily_papers", params={"limit": 50}).json()
+    items = []
+    for entry in data:
+        paper = entry.get("paper") or entry
+        found = re.search(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", json.dumps(entry))
+        if not found:
+            continue
+        repo = found.group(0).split("github.com/")[1].rstrip(".")
+        items.append({
+            "id": f"gh:{repo.lower()}", "name": repo, "url": f"https://github.com/{repo}",
+            "description": f"{paper.get('title', '')}: {(paper.get('summary') or '')[:300]}",
+            "source": "Hugging Face Daily Papers", "score": int(paper.get("upvotes") or 0),
+            "readme": f"https://raw.githubusercontent.com/{repo}/HEAD/README.md",
+        })
+    return items
+
+
+def my_tools_list() -> list[dict]:
+    """Tools Suresh adds to tools_list.md himself (one per line: name | link | what it is). Featured first."""
+    path = os.path.join(os.path.dirname(__file__), "..", "tools_list.md")
+    if not os.path.exists(path):
+        return []
+    items = []
+    for line in open(path, encoding="utf-8"):
+        if line.lstrip().startswith("#"):
+            continue
+        parts = [p.strip() for p in line.strip().lstrip("-* ").split("|")]
+        if len(parts) >= 2 and parts[1].startswith("http"):
+            repo = re.search(r"github\.com/([^/]+/[^/#?]+)", parts[1])
+            items.append({
+                "id": f"mine:{parts[1].lower().rstrip('/')}", "name": parts[0], "url": parts[1],
+                "description": parts[2] if len(parts) > 2 else "", "source": "My tools list", "score": 10**6,
+                "readme": f"https://raw.githubusercontent.com/{repo.group(1)}/HEAD/README.md" if repo else "",
+            })
+    return items
+
+
+SOURCES = [my_tools_list, future_tools, heres_my_ai, github_trending, trendshift, hf_daily_papers, hugging_face_spaces,
+           tldr_launches, hacker_news, github_new_repos, product_hunt]
 
 
 def gather() -> list[dict]:

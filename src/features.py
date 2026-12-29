@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import ai
+from . import ai, ghfacts, hookbook
 from .brand import choose as choose_theme, theme
 from .card import carousel_slides, draw_card, template_of
 from .config import env
@@ -22,17 +22,22 @@ from .hooks import add_follow_line as add_hook, follow_line
 from .llm import gemini_chat
 from .storage import clean_old, upload
 from .supabase_db import existing_source_ids, get_client, insert_content, log_run, recent_post_details, recent_posts
-from .threads_api import publish_carousel, publish_media, publish_text
+from .threads_api import publish_carousel, publish_media, publish_reply, publish_text
 from .token_store import stored_threads_token
 from .tools_sources import details, gather
 
 BOT = "features"
 PLATFORM = "ai_tools"
 BRIEF = Path(__file__).resolve().parent.parent / "brief_tools.md"
-VIDEO_HOURS_UTC = {4, 23}  # 9:45am and 4:45am Sri Lanka time: Tue/Wed morning peak and the US evening
-CAROUSEL_HOURS_UTC = {5, 11, 16}  # 10:45am, 5:15pm and 9:45pm Sri Lanka time
+# The Supabase jobs pass the kind for each slot; these hour maps are only the fallback for "auto".
+# Sri Lanka times: tool carousels 8:45am, 12:15pm, 5:15pm, 7:45pm, 8:45pm, 9:45pm, 10:45pm; list 9:15pm;
+# video 1:45pm; design 10:45am and 11:45pm.
+VIDEO_HOURS_UTC = {8}
+LIST_HOURS_UTC: set[int] = set()  # 15:45 UTC shares hour 15 with a carousel, so only its job's kind picks it
+CAROUSEL_HOURS_UTC = {3, 6, 11, 14, 15, 16, 17}
+TOPIC_TAG = "AI Threads"  # where the audience is: 1.7K of the top communities vs 877 for Tech Threads
 # Design-resource carousels (palettes, gradients, icon packs) replace three single tool cards.
-DESIGN_HOURS_UTC = (6, 14, 18)  # 12:15pm, 7:45pm and 11:45pm Sri Lanka time
+DESIGN_HOURS_UTC = (5, 18)  # 10:45am and 11:45pm Sri Lanka time
 OPENROUTER_RESERVE = 20  # leave at least this many free OpenRouter requests for the news bot
 # Tools whose main uses shouldn't be promoted from this account (copyright, consent, scams).
 RISKY = re.compile(
@@ -75,6 +80,7 @@ Facts about the tool (use ONLY these; never invent numbers, prices, features or 
 
 This post will be a {kind}. {question_rule}
 {template_rule}
+{hook_rule}
 Recent posts started like this. Do NOT start the same way or reuse their structure:
 {openings}
 
@@ -85,6 +91,7 @@ Reply with JSON only, no markdown, in exactly this shape:
   "steps": ["3 short steps or features, each under 45 characters, no emojis"],
   "catch": "one honest limit or catch from the facts, under 80 characters, or empty",
   "question": "one specific question under 70 characters, or empty",
+  "reply": "one extra tip, gotcha or related use for a reply under the post, under 200 characters, from the facts",
   "card": {{
     "template": "checklist, number or steps (see the brief's card templates)",
     "headline": "under 48 characters",
@@ -115,16 +122,21 @@ def main() -> None:
 def run(db, supabase_url: str) -> str:
     dry_run = env("DRY_RUN", "false").lower() in ("1", "true", "yes")
     kind = env("FEATURE_KIND", "auto").lower()
-    if kind not in ("card", "video", "carousel", "design"):
+    if kind not in ("card", "video", "carousel", "design", "list"):
         hour = datetime.now(timezone.utc).hour
         kind = (
             "video" if hour in VIDEO_HOURS_UTC
+            else "list" if hour in LIST_HOURS_UTC
             else "carousel" if hour in CAROUSEL_HOURS_UTC
             else "design" if hour in DESIGN_HOURS_UTC
             else "card"
         )
     if kind == "design":
         return run_design(db, supabase_url, dry_run)
+    if kind == "list":
+        from .roundup import run_list
+
+        return run_list(db, supabase_url, dry_run)
     print(f"Post type this run: {kind}{' (dry run)' if dry_run else ''}")
     brief = BRIEF.read_text(encoding="utf-8")
 
@@ -142,6 +154,7 @@ def run(db, supabase_url: str) -> str:
     last_layout = next((b.get("layout", "") for b in mine), "")
     recent_themes = [(b["palette"], b.get("mode", "light")) for b in mine if b.get("palette")]
     recent_templates = [b["template"] for b in mine if b.get("template")][:2]
+    recent_hooks = [b["hook"] for b in mine if b.get("hook")]
     fresh = drop_repeats(fresh, recent_names, key="name")
     print(f"{len(found)} tools found, {len(fresh)} not featured before.")
     if not fresh:
@@ -171,11 +184,25 @@ def run(db, supabase_url: str) -> str:
             print(f"Too little information about {tool['name']}; trying the next pick.")
             continue
         print(f"Picked: {tool['name']} ({tool['source']}) {tool['url']}")
-        written = write_post(brief, facts, kind, openings, recent_templates)
+        gh = None
+        repo = ghfacts.repo_of(tool["url"]) or ghfacts.repo_of(tool.get("readme", ""))
+        if repo:
+            gh = ghfacts.facts(repo)
+            if gh and gh["archived"]:
+                print(f"Skipping {tool['name']}: the repo is archived.")
+                continue
+            if gh:
+                facts = ghfacts.facts_text(gh) + "\n\n" + facts
+                print(f"GitHub: {gh['stars']:,} stars, licence {gh['licence'] or 'none'}, release {gh['release'] or 'none'}")
+        hook = hookbook.pick(recent_hooks)
+        print(f"Hook formula: {hook}")
+        written = write_post(brief, facts, kind, openings, recent_templates, hook)
         if written is None:
             print("Could not write a post that passes the checks; trying the next pick.")
             continue
         palette, mode = choose_theme(recent_themes)
+        written["_hook"], written["_gh"] = hook, gh
+        written["_command"] = ghfacts.install_command(facts) if gh else ""
         return publish(db, supabase_url, tool, written, kind, dry_run, pick_layout(last_layout), palette, mode)
     return "nothing_posted"
 
@@ -260,7 +287,8 @@ def ask(prompt: str, max_tokens: int) -> str | None:
     return None
 
 
-def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)", recent_templates=()) -> dict | None:
+def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)", recent_templates=(),
+               hook: str = "outcome") -> dict | None:
     import random
 
     template_rule = (
@@ -279,7 +307,7 @@ def write_post(brief: str, facts: str, kind: str, openings: str = "- (none yet)"
             WRITE_PROMPT.format(
                 brief=brief, facts=facts[:6000], kind={"card": "card image post", "video": "short video post", "carousel": "5-slide carousel post"}[kind],
                 question_rule=question_rule, script_rule=script_rule, feedback=feedback,
-                openings=openings, template_rule=template_rule,
+                openings=openings, template_rule=template_rule, hook_rule=hookbook.rule(hook),
             ),
             1500,
         )
@@ -305,7 +333,7 @@ def _fact_check(data: dict, facts: str) -> list[tuple[str, str]]:
     card = data.get("card") or {}
     draft = "\n".join(str(x) for x in [
         data.get("hook", ""), data.get("body", ""), *(data.get("steps") or []),
-        f"Honest catch: {data['catch']}" if data.get("catch") else "", data.get("question", ""),
+        f"Honest catch: {data['catch']}" if data.get("catch") else "", data.get("question", ""), data.get("reply", ""),
         card.get("headline", ""), card.get("subline", ""), *(card.get("ticks") or []),
     ] if x)
     name = (facts.splitlines() or [""])[0].replace("Name:", "").strip()
@@ -317,7 +345,7 @@ def _drop_wrong(data: dict, wrong: list[tuple[str, str]]) -> dict | None:
     from . import factcheck
 
     wrong = [(re.sub(r"^honest catch:\s*", "", s, flags=re.IGNORECASE), r) for s, r in wrong]
-    for field in ("body", "catch", "question"):
+    for field in ("body", "catch", "question", "reply"):
         if data.get(field):
             data[field] = factcheck.drop_sentences(str(data[field]), wrong)
     bad = " ".join(s for s, _ in wrong).lower()
@@ -352,6 +380,7 @@ def check(data: dict | None, facts: str, kind: str) -> list[str]:
         problems.append("voice script too short")
     everything = " ".join(
         [data.get("hook", ""), data.get("body", ""), " ".join(map(str, data.get("steps") or [])), data.get("question", ""),
+         data.get("reply", ""),
          data.get("catch", ""),
          card.get("headline", ""), card.get("subline", ""), " ".join(map(str, card.get("ticks") or [])),
          card.get("badge_value", ""), data.get("script", "")]
@@ -407,6 +436,9 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
     # A version number ("0.3.0") isn't a meaningful stat for a badge, so leave the badge out.
     if re.fullmatch(r"v?\d+(?:\.\d+){2,}", str(card.get("badge_value") or "").strip()):
         card["badge_value"] = ""
+    gh = data.get("_gh")
+    if gh and not card.get("badge_value") and gh["stars"] >= 500:
+        card["badge_value"], card["badge_label"] = ghfacts.short(gh["stars"]), "GitHub stars"
     template = template_of(card)
     if kind == "carousel" and template == "steps":
         template = "number" if card.get("badge_value") else "checklist"  # slide 3 already shows the steps
@@ -432,8 +464,10 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         elif kind == "carousel":
             steps = [_clean_step(x) for x in (data.get("steps") or [])[:3] if _clean_step(x)]
             domain = re.sub(r"^www\.", "", urlparse(tool["url"]).netloc)
+            preview = ghfacts.preview_card(gh["full_name"]) if gh else None
             slides = carousel_slides(card, tool["name"].split("/")[-1], data["body"].strip(), steps,
-                                     (data.get("catch") or "").strip(), (data.get("question") or "").strip(), domain)
+                                     (data.get("catch") or "").strip(), (data.get("question") or "").strip(), domain,
+                                     gh=gh, command=data.get("_command") or "", preview=preview)
             for n, im in enumerate(slides, 1):
                 path = os.path.join(tmp, f"slide{n}.png")
                 im.save(path)
@@ -449,13 +483,14 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
         print(f"Slide: {url}")
     if kind == "video":
         print(f"Voice script: {data.get('script')}")
+    if data.get("reply"):
+        print(f"Reply under the post: {data['reply']}")
 
     if dry_run:
         print("DRY RUN: not publishing and not saving.")
         return "dry_run"
 
-    # Alternate the two communities the audience follows most.
-    topic_tag = "AI Threads" if datetime.now(timezone.utc).hour % 2 else "Tech Threads"
+    topic_tag = TOPIC_TAG
     token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
     user_id = env("THREADS_USER_ID", required=True)
     row = {
@@ -491,8 +526,20 @@ def publish(db, supabase_url: str, tool: dict, data: dict, kind: str, dry_run: b
                 raise
     details_saved = {
         "threads_post_id": result.get("id"), "kind": kind, "media": media_url, "source": tool["source"],
-        "layout": layout, "palette": palette, "mode": mode, "template": template,
+        "layout": layout, "palette": palette, "mode": mode, "template": template, "hook": data.get("_hook", ""),
+        "stars": gh["stars"] if gh else None,
     }
+    reply_text = (data.get("reply") or "").strip()
+    if reply_text and result.get("id") and kind in ("carousel", "card", "video", "card_fallback"):
+        import time
+
+        time.sleep(30)
+        try:
+            reply = publish_reply(token, user_id, reply_text, result["id"])
+            details_saved["reply_id"] = reply.get("id")
+            print(f"Replied under the post: {reply_text}")
+        except Exception as error:
+            print(f"Reply under the post failed (needs the threads_manage_replies permission?): {str(error)[:200]}")
     insert_content(db, {**row, "status": "posted", "buffer_result": details_saved})
     print(f"Published to Threads: {result.get('id')} ({kind})")
     clean_old(db)

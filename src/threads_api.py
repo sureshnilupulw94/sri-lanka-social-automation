@@ -39,6 +39,15 @@ def publish_text(
     return _publish(access_token, user_id, creation_id)
 
 
+def publish_reply(access_token: str, user_id: str, text: str, reply_to_id: str) -> dict:
+    """A text reply under one of our own posts (needs the threads_manage_replies permission)."""
+    params = {"media_type": "TEXT", "text": fit_text(text), "reply_to_id": reply_to_id, "access_token": access_token}
+    response = requests.post(f"{THREADS_BASE}/{user_id}/threads", params=params, timeout=60)
+    _raise(response)
+    creation_id = response.json()["id"]
+    return _publish(access_token, user_id, creation_id)
+
+
 def publish_media(
     access_token: str,
     user_id: str,
