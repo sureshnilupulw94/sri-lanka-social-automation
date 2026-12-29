@@ -1,0 +1,55 @@
+name: AI tip posts
+
+# One AI tip per run: a hook card (solid colour, AI background or terminal) plus the tip in the caption.
+# Started by Supabase pg_cron 12 times a day at :20 and :50, minutes no other bot uses.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only: draw and upload the card, but do not publish"
+        type: boolean
+        default: true
+      shape:
+        description: "Tip shape (auto rotates them)"
+        type: choice
+        options: [auto, how_to, stop_doing, n_free_tools, prompt_of_the_day, hidden_setting]
+        default: auto
+      style:
+        description: "Card style (auto picks one that suits the shape)"
+        type: choice
+        options: [auto, solid, ai_bg, terminal]
+        default: auto
+
+concurrency:
+  group: threads-tips-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-inter fonts-dejavu-core
+      - run: pip install -r requirements.txt "numpy>=1.26"
+      - name: Make and publish an AI tip
+        run: python -m src.tips
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          TIP_SHAPE: ${{ github.event.inputs.shape || 'auto' }}
+          TIP_STYLE: ${{ github.event.inputs.style || 'auto' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
