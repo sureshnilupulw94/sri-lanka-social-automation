@@ -31,10 +31,16 @@ def post_stats(token: str, post_id: str) -> dict | None:
     return out
 
 
-def followers(token: str, user_id: str) -> int | None:
-    response = requests.get(f"{BASE}/{user_id}/threads_insights", params={"metric": "followers_count", "access_token": token},
+def stamp(d: datetime) -> str:
+    """A UTC time with a Z, not +00:00: a '+' in a query string turns into a space."""
+    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def followers(token: str) -> int | None:
+    response = requests.get(f"{BASE}/me/threads_insights", params={"metric": "followers_count", "access_token": token},
                             timeout=30)
     if response.status_code != 200:
+        print(f"Follower count unavailable: HTTP {response.status_code} {response.text[:150]}")
         return None
     for item in response.json().get("data", []):
         return int(((item.get("total_value") or {}).get("value")) or 0)
@@ -45,8 +51,9 @@ def collect(db) -> str:
     token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
     now = datetime.now(timezone.utc)
     rows = (db.table("content_items").select("id, buffer_result, created_at").eq("status", "posted")
-            .in_("source_platform", PLATFORMS).gte("created_at", (now - timedelta(days=5)).isoformat())
-            .lte("created_at", (now - timedelta(hours=24)).isoformat()).limit(400).execute().data or [])
+            .in_("source_platform", PLATFORMS).gte("created_at", stamp(now - timedelta(days=5)))
+            .lte("created_at", stamp(now - timedelta(hours=24))).limit(400).execute().data or [])
+    print(f"{len(rows)} posts are 1-5 days old.")
     done = 0
     for row in rows:
         b = row.get("buffer_result") or {}
@@ -69,9 +76,11 @@ def collect(db) -> str:
         db.table("content_items").update({"buffer_result": b}).eq("id", row["id"]).execute()
         done += 1
     today = now.strftime("%Y-%m-%d")
-    seen = (db.table("bot_runs").select("id").eq("bot", "insights").like("detail", f"followers%{today}%").limit(1).execute().data)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    seen = (db.table("bot_runs").select("id").eq("bot", "insights").eq("outcome", "followers")
+            .gte("ran_at", stamp(day_start)).limit(1).execute().data)
     if not seen:
-        count = followers(token, env("THREADS_USER_ID", required=True))
+        count = followers(token)
         if count is not None:
             log_run(db, "insights", "followers", f"followers {count} on {today}")
             print(f"Followers today: {count}")
