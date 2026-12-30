@@ -73,8 +73,9 @@ def _cover(pic: Image.Image) -> Image.Image:
 
 
 def draw_tip(style: str, t: dict, number: int, tool: str, headline: str, accent_word: str = "",
-             terminal: str = "", picture: Image.Image | None = None, footer: str = "AI tips daily") -> Image.Image:
-    pill = f"AI TIP #{number}"
+             terminal: str = "", picture: Image.Image | None = None, footer: str = "AI tips daily",
+             pill: str = "") -> Image.Image:
+    pill = pill or f"AI TIP #{number}"
     if style == "ai_bg" and picture is not None:
         im = _cover(picture.convert("RGB"))
         ys = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
