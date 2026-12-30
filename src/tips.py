@@ -229,8 +229,10 @@ def check(data, facts: str, shape: str = "") -> list[str]:
     return problems
 
 
-def caption(data: dict, number: int, link: str, line: str, shape: str = "") -> str:
-    show_code = shape in ("prompt_of_the_day", "hidden_setting") and data.get("terminal")
+def caption(data: dict, number: int, link: str, line: str, shape: str = "", teaser: str = "") -> str:
+    """With a teaser, the full tip lives in the snippet reply: the caption keeps the hook, a two-step summary
+    and the teaser pointing down to it."""
+    show_code = shape in ("prompt_of_the_day", "hidden_setting") and data.get("terminal") and not teaser
 
     def build(k: int, with_question: bool, with_resources: bool) -> str:
         clean = [re.sub(r"^[0-9]+[.)]\s*", "", x) for x in data["steps"][:k]]
@@ -241,13 +243,17 @@ def caption(data: dict, number: int, link: str, line: str, shape: str = "") -> s
         parts.append(steps)
         if with_resources and data.get("resources"):
             parts.append(f"Resources: {str(data['resources']).strip()}")
-        if with_question and data.get("question"):
+        if with_question and data.get("question") and not teaser:
             parts.append(str(data["question"]).strip())
+        if teaser:
+            parts.append(f"{teaser.rstrip('.').strip()} \u2193")
         parts.append(line)
         return "\n\n".join(parts) + f"\n\n{link}"
 
-    for k, q, r in ((5, True, True), (5, False, True), (4, False, True), (4, False, False), (3, False, False),
-                    (2, False, False)):
+    plan = ((5, True, True), (5, False, True), (4, False, True), (4, False, False), (3, False, False), (2, False, False))
+    if teaser:
+        plan = ((2, False, False), (1, False, False))
+    for k, q, r in plan:
         text = build(min(k, len(data["steps"])), q, r)
         if len(text) <= 498:
             return text
@@ -316,6 +322,15 @@ def run(db, supabase_url: str) -> str:
     texts = [r.get("processed_text") or "" for r in recent_post_details(db, 15)] if db else []
     line = follow_line("tip", texts, data["hook"], number)
     text = caption(data, number, subject["link"], line, shape)
+    from . import snippet as snippets
+    snip = None
+    if snippets.wanted(dry_run):
+        tip_facts = (f"The tip as written: {json.dumps({k: data.get(k) for k in ('hook', 'steps', 'terminal', 'resources')})}"
+                     f"\n\nSource ({subject['tool']}, {subject['doc']}):\n{subject['facts'][:6000]}")
+        snip = snippets.write("tip", text, tip_facts, f"{subject['tool']} AI tip", texts)
+        if snip:
+            text = caption(data, number, subject["link"], line, shape, teaser=snip["teaser"])
+            print(f"Snippet:\n{snip['attachment']['plaintext']}\n")
     print(f"Style {style}, palette {palette}. Post text:\n{text}\n")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     folder = "dryrun" if dry_run else "cards"
@@ -324,21 +339,25 @@ def run(db, supabase_url: str) -> str:
         im.save(path)
         media = upload(db, supabase_url, f"{folder}/{stamp}-tip-{number}.png", path.read_bytes(), "image/png")
     print(f"Media: {media}")
-    if dry_run:
-        print("DRY RUN: not publishing and not saving.")
-        return "dry_run"
     from .threads_api import publish_media
     from .token_store import stored_threads_token
 
     token = stored_threads_token(db, env("THREADS_ACCESS_TOKEN", required=True))
-    result = publish_media(token, env("THREADS_USER_ID", required=True), text, image_url=media,
-                           topic_tag=TOPIC_TAG, made_with_ai=picture is not None)
+    user_id = env("THREADS_USER_ID", required=True)
+    if dry_run:
+        if snip:
+            snippets.validate(token, user_id, {**snip["attachment"], "link_attachment_url": subject["link"]})
+        print("DRY RUN: not publishing and not saving.")
+        return "dry_run"
+    result = publish_media(token, user_id, text, image_url=media, topic_tag=TOPIC_TAG, made_with_ai=picture is not None)
+    reply_id = snippets.publish(token, user_id, result.get("id"), snip, link=subject["link"]) if snip else None
     slug = re.sub(r"[^a-z0-9]+", "-", subject["tool"].lower()).strip("-")[:30]
     insert_content(db, {
         "source_platform": PLATFORM, "source_id": f"tip:{number}:{slug}", "source_text": f"{subject['tool']}\n{subject['link']}",
         "target_platform": "threads", "processed_text": text, "status": "posted",
         "buffer_result": {"threads_post_id": result.get("id"), "kind": "tip", "shape": shape, "style": style, "hook": hook,
-                          "tool": subject["tool"], "doc": subject["doc"], "media": media, "number": number},
+                          "tool": subject["tool"], "doc": subject["doc"], "media": media, "number": number,
+                          "snippet": bool(reply_id), "snippet_id": reply_id, "teaser": (snip or {}).get("teaser")},
     })
     print(f"Published to Threads: {result.get('id')} (AI tip #{number})")
     return f"posted_tip_{style}"
