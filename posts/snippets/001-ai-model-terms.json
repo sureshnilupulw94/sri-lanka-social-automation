@@ -1,0 +1,184 @@
+{
+ "card": {
+  "style": "terminal",
+  "palette": "cornflower",
+  "mode": "dark",
+  "pill": "AI EXPLAINED",
+  "tool": "Model names, decoded",
+  "headline": "1B? 120B? High? Max? Decoded.",
+  "accent": "Decoded",
+  "terminal": "size: 1b = 1 billion params\nsize: 120b = 120 billion\nsize: 30b-a3b = 3b active\neffort: low = quick answer\neffort: max = thinks longest"
+ },
+ "post_text": "1B, 120B, High, Max, Ultra... what do these actually mean when you pick an AI model?\n\nThe plain-English cheat sheet is in the reply below. Save it for later.",
+ "reply_text": "The cheat sheet. Tap to read it all:",
+ "attachment": {
+  "plaintext": "AI model names, decoded\n\nEver seen 8B, 120B, Mini, High or Max next to a model and just nodded along? Here is what they actually mean.\n\nPART 1: The size number (1B, 8B, 70B, 120B)\nB = billion parameters. Parameters are the numbers a model learned during training. More of them usually means more knowledge and better reasoning, but also more memory and slower answers.\n\n1B to 4B: tiny. Runs on a phone or an old laptop. Good for simple chat, summaries and autocomplete.\n7B to 14B: the sweet spot for a normal laptop, and surprisingly capable.\n30B to 70B: needs a strong graphics card or a Mac with lots of memory.\n100B and up: data-centre class, or a very high-end workstation.\n\nRough memory rule: at 4-bit (often labelled Q4), a model needs about half a gigabyte per billion parameters, plus a little extra. So an 8B model is about 5 GB and a 70B model about 40 GB.\n\nTwo numbers, like 30B-A3B? That is a Mixture of Experts model: 30B in total, but only about 3B are active for each word, so it runs far faster than its size suggests. OpenAI's gpt-oss-120b works the same way, with about 5B active.\n\nPART 2: The effort level (Low, Medium, High, Max)\nThis is not a different model. It is how long the same model thinks before it answers.\n\nLow: quick replies, fewer tokens, cheapest. Fine for simple questions.\nMedium: the everyday default in many apps.\nHigh: thinks longer. Better for maths, code and tricky logic, but slower and uses more of your limit.\nMax or Extra High: the biggest thinking budget. Save it for the really hard problems.\n\nPART 3: The tier name (Nano, Mini, Flash, Pro, Ultra)\nNano, Mini, Lite and Flash usually mean smaller, faster and cheaper. Pro, Ultra and Opus usually mean the biggest, most capable tier. Names differ by company, so check the model card.\n\nMyth: bigger is always better.\nTruth: pick the smallest model and the lowest effort that gets your task right. You get faster answers and your limits last longer.\n\nFollow @suresh4rl for AI explained in plain English, every day.",
+  "link_attachment_url": "https://ollama.com/library",
+  "text_with_styling_info": [
+   {
+    "offset": 0,
+    "length": 23,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 25,
+    "length": 109,
+    "styling_info": [
+     "italic"
+    ]
+   },
+   {
+    "offset": 136,
+    "length": 43,
+    "styling_info": [
+     "bold",
+     "underline"
+    ]
+   },
+   {
+    "offset": 180,
+    "length": 23,
+    "styling_info": [
+     "highlight"
+    ]
+   },
+   {
+    "offset": 370,
+    "length": 9,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 470,
+    "length": 10,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 543,
+    "length": 11,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 614,
+    "length": 12,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 679,
+    "length": 18,
+    "styling_info": [
+     "underline"
+    ]
+   },
+   {
+    "offset": 868,
+    "length": 26,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 967,
+    "length": 6,
+    "styling_info": [
+     "italic"
+    ]
+   },
+   {
+    "offset": 1100,
+    "length": 49,
+    "styling_info": [
+     "bold",
+     "underline"
+    ]
+   },
+   {
+    "offset": 1150,
+    "length": 30,
+    "styling_info": [
+     "highlight"
+    ]
+   },
+   {
+    "offset": 1238,
+    "length": 4,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1309,
+    "length": 7,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1352,
+    "length": 5,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1454,
+    "length": 18,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1541,
+    "length": 53,
+    "styling_info": [
+     "bold",
+     "underline"
+    ]
+   },
+   {
+    "offset": 1780,
+    "length": 6,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1786,
+    "length": 24,
+    "styling_info": [
+     "strikethrough"
+    ]
+   },
+   {
+    "offset": 1811,
+    "length": 6,
+    "styling_info": [
+     "bold"
+    ]
+   },
+   {
+    "offset": 1818,
+    "length": 72,
+    "styling_info": [
+     "highlight"
+    ]
+   },
+   {
+    "offset": 1944,
+    "length": 63,
+    "styling_info": [
+     "italic"
+    ]
+   }
+  ]
+ }
+}
