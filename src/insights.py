@@ -1,6 +1,7 @@
 """Reads each post's numbers from the Threads Insights API, 24 and 72 hours after it went out, and keeps
 them on the post's row (buffer_result.stats_24h / stats_72h) for the weekly review. Also logs the
-account's follower count once a day. Needs the token's threads_manage_insights permission; without it,
+account's follower count once a day. For posts with a snippet reply it also keeps the reply's numbers and
+the expand rate (reply views / post views) as snippet_stats_24h / snippet_stats_72h. Needs the token's threads_manage_insights permission; without it,
 it says so in the log and does nothing else.
 
 Runs as the last step of the feature-bot workflow, so it needs no schedule of its own.
@@ -16,7 +17,7 @@ from .token_store import stored_threads_token
 
 BASE = "https://graph.threads.net/v1.0"
 METRICS = "views,likes,replies,reposts,quotes,shares"
-PLATFORMS = ["google_news", "ai_tools", "design", "palette", "ai_tips"]
+PLATFORMS = ["google_news", "ai_tools", "design", "palette", "ai_tips", "snippet"]
 
 
 def post_stats(token: str, post_id: str) -> dict | None:
@@ -73,6 +74,16 @@ def collect(db) -> str:
             print(f"Insights for {post_id} failed: {str(error)[:150]}")
             continue
         b[key] = {**stats, "at": now.isoformat(timespec="minutes")}
+        # Snippet replies: their views against the post's views give the expand rate for the weekly review.
+        reply_id = b.get("snippet_id") or (b.get("reply_id") if b.get("kind") == "snippet" else None)
+        if reply_id:
+            try:
+                reply = post_stats(token, reply_id)
+                b[f"snippet_{key}"] = reply
+                if stats.get("views"):
+                    b[f"snippet_{key}"]["expand_rate"] = round(reply.get("views", 0) / stats["views"], 3)
+            except RuntimeError as error:
+                print(f"Snippet insights for {reply_id} failed: {str(error)[:150]}")
         db.table("content_items").update({"buffer_result": b}).eq("id", row["id"]).execute()
         done += 1
     today = now.strftime("%Y-%m-%d")
