@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import llm
+from . import snippet as snippets
 from .brand import PALETTES, theme
 from .hooks import add_follow_line as add_hook, follow_line
 from .ai import free_requests_left, pick_and_write
@@ -118,7 +119,11 @@ def run(settings, db) -> str:
         print(f"Post: {text}")
         link = direct_link(story)
         text = add_source_link(text, story["source"], link)
-        text = add_hook(text, follow_line("news", [r.get("processed_text") or "" for r in latest], text))
+        line = follow_line("news", [r.get("processed_text") or "" for r in latest], text)
+        text = add_hook(text, line)
+        snip = news_snippet(story, link, text, line, latest, settings.dry_run)
+        if snip and snip.get("caption"):
+            text = snip["caption"]
 
         row = {
             "source_platform": "google_news",
@@ -134,6 +139,8 @@ def run(settings, db) -> str:
             card_url, picture = make_card(settings, db, text, card_line, image_query, story["source"])
 
         if settings.dry_run:
+            if snip:
+                snippets.validate(threads_token, settings.threads_user_id, {**snip["attachment"], "link_attachment_url": link})
             print("DRY RUN: not publishing and not saving.")
             return "dry_run"
 
@@ -146,6 +153,7 @@ def run(settings, db) -> str:
         except Exception as error:  # record the failure so the same story is not retried forever
             insert_content(db, {**row, "status": "failed", "buffer_result": {"error": str(error)[:1000]}})
             raise
+        reply_id = snippets.publish(threads_token, settings.threads_user_id, result.get("id"), snip, link=link) if snip else None
 
         insert_content(
             db,
@@ -154,7 +162,9 @@ def run(settings, db) -> str:
                 "status": "posted",
                 "buffer_result": {"threads_post_id": result.get("id"), "source": story["source"], "link": link,
                                   "format": post_format, "writer": llm.LAST_WRITER, "card": bool(card_url),
-                                  "picture": (picture or {}).get("source", "none") if card_url else None},
+                                  "picture": (picture or {}).get("source", "none") if card_url else None,
+                                  "snippet": bool(reply_id), "snippet_id": reply_id,
+                                  "teaser": (snip or {}).get("teaser")},
             },
         )
         print(f"Published to Threads: {result.get('id')}")
@@ -164,6 +174,36 @@ def run(settings, db) -> str:
 
     print(f"Done. Posted {posted} item(s).")
     return "posted" if posted else "nothing_posted"
+
+
+def news_snippet(story: dict, link: str, text: str, line: str, latest: list[dict], dry_run: bool) -> dict | None:
+    """The 60-second version for the reply, written from the article itself plus a web search.
+
+    Never copies the article: the writer summarises in its own words. Skipped when the page can't be read
+    and the search finds little, because a long snippet from a headline alone would be guesswork.
+    """
+    if not snippets.wanted(dry_run):
+        return None
+    from . import factcheck
+
+    body = snippets.article_text(link)
+    found = factcheck.search(f"News: {story['title']}", story["title"])
+    print(f"Snippet facts: article {len(body)} characters, web search {len(found)} characters.")
+    if len(body) < 600 and len(found) < 800:
+        print("Snippet skipped: too little to go on beyond the headline.")
+        return None
+    facts = f"Headline: {story['title']}\nPublisher: {story['source']}\n"
+    if body:
+        facts += f"\nArticle text:\n{body}\n"
+    if found:
+        facts += f"\nWeb search:\n{found}"
+    snip = snippets.write("news", text, facts, story["title"], [r.get("processed_text") or "" for r in latest])
+    if not snip:
+        return None
+    with_teaser = snippets.add_teaser(text, snip["teaser"], line)
+    snip["caption"] = with_teaser if len(with_teaser) <= 500 else text
+    print(f"Snippet:\n{snip['attachment']['plaintext']}\n")
+    return snip
 
 
 AGGREGATORS = re.compile(
