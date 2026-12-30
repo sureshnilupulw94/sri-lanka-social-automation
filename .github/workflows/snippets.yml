@@ -1,0 +1,45 @@
+name: Snippet posts
+
+# An image card, then a self-reply with a formatted text attachment (bold, italic, underline,
+# highlight, strikethrough). Each post is a JSON file in posts/snippets/, posted once, oldest first.
+# A dry run draws and uploads the card and has Threads check the formatting, without posting.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only: draw the card and check the formatting, but do not post"
+        type: boolean
+        default: true
+      file:
+        description: "Post file name in posts/snippets (blank = the next unposted one)"
+        type: string
+        default: ""
+
+concurrency:
+  group: threads-snippet-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-inter fonts-dejavu-core
+      - run: pip install -r requirements.txt "numpy>=1.26"
+      - name: Make and publish a snippet post
+        run: python -m src.snippets
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          SNIPPET_FILE: ${{ github.event.inputs.file || '' }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
