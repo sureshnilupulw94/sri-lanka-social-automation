@@ -20,7 +20,7 @@ MAX_CHARS = 9500
 MAX_URLS = 4  # Threads allows 5 links per post; the snippet's own link takes one
 MARKS = (("**", "bold"), ("__", "underline"), ("==", "highlight"), ("~~", "strikethrough"), ("*", "italic"))
 OPTIONAL_STYLES = ("underline", "strikethrough")
-BANNED = re.compile(r"(you won't believe|read more to|game[- ]?changer|mind-blowing|plot twist|follow @|@suresh4rl|"
+BANNED = re.compile(r"(you won't believe|read more to|game[- ]?changer|changes? everything|mind-blowing|plot twist|follow @|@suresh4rl|"
                     r"comment (yes|below|\w+ below)|#\w|\bdelve\b)", re.I)
 REPLY_LINES = ["The full breakdown:", "Everything in one place:", "The details, for anyone who wants them:",
                "Here's the whole thing:", "Tap to read the full version:", "The longer version:"]
@@ -88,6 +88,8 @@ def tidy(marked: str) -> str:
     text = re.sub(r"^(\s*)[*-]\s+", r"\1• ", text, flags=re.M)             # bullet stars -> dots
     text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1", text)         # [text](url) -> text
     text = re.sub(r"\*{4,}", "", text)
+    text = re.sub(r"~{3,}", "~~", text)
+    text = re.sub(r"={3,}", "==", text)
     urls = re.findall(r"https?://\S+", text)
     for extra in urls[MAX_URLS:]:
         text = text.replace(extra, "")
@@ -197,14 +199,25 @@ def add_teaser(text: str, teaser: str, line: str) -> str:
 
 
 def _container(token: str, user_id: str, text: str, att: dict, reply_to: str = "") -> str:
-    for attempt in (att, _without_optional(att)):
-        params = {"media_type": "TEXT", "text": text, "text_attachment": json.dumps(attempt), "access_token": token}
+    """Create the text container. Threads often answers a reply made right after its post with a transient
+    'retry later' error, so those are retried with growing waits; a real refusal drops the optional styles once."""
+    current = att
+    for wait in (0, 20, 45, 90):
+        time.sleep(wait)
+        params = {"media_type": "TEXT", "text": text, "text_attachment": json.dumps(current), "access_token": token}
         if reply_to:
             params["reply_to_id"] = reply_to
         response = requests.post(f"{THREADS_BASE}/{user_id}/threads", params=params, timeout=60)
         if response.ok:
             return response.json()["id"]
-        print(f"Text attachment refused: {response.text[:300]}")
+        body = response.text
+        print(f"Text attachment refused: {body[:300]}")
+        if '"is_transient":true' in body.replace(" ", ""):
+            continue
+        if current is att:
+            current = _without_optional(att)
+            continue
+        break
     raise RuntimeError("Threads refused the text attachment")
 
 
@@ -233,7 +246,7 @@ def publish(token: str, user_id: str, post_id: str, snip: dict, link: str = "") 
     if link:
         att["link_attachment_url"] = link
     try:
-        time.sleep(15)
+        time.sleep(30)
         cid = _container(token, user_id, random.choice(REPLY_LINES), att, reply_to=post_id)
         reply = _publish(token, user_id, cid)
         print(f"Snippet reply published: {reply.get('id')}")
